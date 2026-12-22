@@ -37,12 +37,13 @@ struct Meeting: Equatable {
     }
 
     /// `isWriting`: whether the menu bar app started a summary itself. The meeting's own Claude session starts one when the
-    /// meeting ends, and a second one must not get in its way, so for a while a missing summary counts as on its way.
+    /// meeting ends, and a second one must not get in its way, so for as long as `otto stop` waits,
+    /// a missing summary counts as on its way.
     func summaryState(isWriting: Bool, now: Date = Date()) -> SummaryState {
         if hasSummary { return .written }
         if isWriting { return .beingWritten }
         if !Meeting.hasText(transcript) { return .nothingSaid }
-        if hasSession, let ended, now.timeIntervalSince(ended) < 120 {
+        if hasSession, let ended, now.timeIntervalSince(ended) < 180 {
             return .beingWritten
         }
         return .missing
@@ -85,7 +86,9 @@ struct Meeting: Equatable {
         }
         self.folder = folder
         self.start = start
+        // Ended from a reminder, a meeting has only the mark that its end was meant.
         ended = decoded?.ended.flatMap { ISO8601DateFormatter().date(from: $0) }
+            ?? Meeting.modified(folder.appendingPathComponent(".stopping"))
         title = purpose.isEmpty ? match.6.replacingOccurrences(of: "-", with: " ") : purpose
     }
 
@@ -95,6 +98,10 @@ struct Meeting: Equatable {
               line.hasPrefix("# ") else { return nil }
         let text = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
         return text.isEmpty ? nil : text
+    }
+
+    private static func modified(_ file: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 
     static func hasText(_ file: URL) -> Bool {

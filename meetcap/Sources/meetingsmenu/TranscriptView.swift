@@ -15,6 +15,9 @@ final class TranscriptView: NSScrollView, NSTextViewDelegate {
     /// Gets the speaker as in the file, such as "Speaker 2".
     var onSpeaker: ((String) -> Void)?
     private var shown: [(entry: Entry, length: Int)] = []
+    private var follow = false
+    /// Before its first layout the view has no height, and nobody has scrolled it.
+    private var atEnd: Bool { contentSize.height <= 0 || documentVisibleRect.maxY >= text.frame.maxY - 40 }
 
     init() {
         super.init(frame: .zero)
@@ -33,8 +36,16 @@ final class TranscriptView: NSScrollView, NSTextViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// A new width wraps the lines anew, which would leave the end out of view.
+    override func setFrameSize(_ size: NSSize) {
+        let stay = follow && atEnd
+        super.setFrameSize(size)
+        if stay { text.scrollToEndOfDocument(nil) }
+    }
+
     /// `follow` keeps the newest line in view, unless the user scrolled up to read.
     func show(_ transcript: Transcript, names: [String: String], follow: Bool) {
+        self.follow = follow
         var entries: [Entry] = []
         for line in transcript.lines {
             entries.append(Entry(line: line, name: names[line.speaker] ?? line.speaker,
@@ -42,7 +53,7 @@ final class TranscriptView: NSScrollView, NSTextViewDelegate {
         }
         let same = zip(shown, entries).prefix { $0.entry == $1 }.count
         guard same < shown.count || same < entries.count, let storage = text.textStorage else { return }
-        let atEnd = documentVisibleRect.maxY >= text.frame.maxY - 40
+        let stay = follow && atEnd
         let start = shown[..<same].reduce(0) { $0 + $1.length }
         let added = NSMutableAttributedString()
         shown.removeSubrange(same...)
@@ -52,7 +63,7 @@ final class TranscriptView: NSScrollView, NSTextViewDelegate {
             added.append(piece)
         }
         storage.replaceCharacters(in: NSRange(location: start, length: storage.length - start), with: added)
-        if follow, atEnd { text.scrollToEndOfDocument(nil) }
+        if stay { text.scrollToEndOfDocument(nil) }
     }
 
     private static func draw(_ entry: Entry) -> NSAttributedString {

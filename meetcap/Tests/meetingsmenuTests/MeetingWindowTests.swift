@@ -78,9 +78,20 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     try folder.write(".responder", "session")
     #expect(try folder.meeting().hasSession)
     #expect(try folder.meeting().summaryState(isWriting: false, now: ended + 10) == .beingWritten)
-    #expect(try folder.meeting().summaryState(isWriting: false, now: ended + 300) == .missing)
+    #expect(try folder.meeting().summaryState(isWriting: false, now: ended + 170) == .beingWritten)
+    #expect(try folder.meeting().summaryState(isWriting: false, now: ended + 190) == .missing)
     try folder.write("summary.md", "# Done")
     #expect(try folder.meeting().summaryState(isWriting: true) == .written)
+}
+
+/// Ended from a reminder, the meeting gets no `ended` in its meeting.json, but its session writes a summary all the same.
+@Test func aMeetingEndedFromAReminderWaitsForItsSession() throws {
+    let folder = try Folder(["transcript.txt": spoken, ".responder": "session"])
+    #expect(try folder.meeting().summaryState(isWriting: false) == .missing)
+    try folder.write(".stopping", "")
+    let meeting = try folder.meeting()
+    #expect(meeting.summaryState(isWriting: false) == .beingWritten)
+    #expect(meeting.status(recordingSince: nil).hasPrefix("Ended"))
 }
 
 @Test func statusSaysWhetherAndHowLong() throws {
@@ -163,6 +174,25 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     controller.copyShownPage(to: clipboard)
     #expect(controller.confirmation.label.stringValue == "Transcript copied")
     #expect(clipboard.string(forType: .string) == spoken)
+}
+
+@MainActor @Test func aLiveTranscriptStaysAtItsEnd() {
+    let line = "[10:00:00] Ted: A line that is long enough to need more rows of text once the window gets narrow\n"
+    let view = TranscriptView()
+    let atEnd = { view.documentVisibleRect.maxY >= view.text.frame.maxY - 40 }
+    // A window opened in the middle of a meeting fills the view before it has a size.
+    view.show(Transcript(String(repeating: line, count: 200)), names: [:], follow: true)
+    view.frame = NSRect(x: 0, y: 0, width: 760, height: 700)
+    #expect(view.text.frame.height > 2000 && atEnd())
+    view.setFrameSize(NSSize(width: 420, height: 700))
+    #expect(atEnd())
+    view.show(Transcript(String(repeating: line, count: 201)), names: [:], follow: true)
+    #expect(atEnd())
+
+    let over = TranscriptView()
+    over.show(Transcript(String(repeating: line, count: 200)), names: [:], follow: false)
+    over.frame = view.frame
+    #expect(over.documentVisibleRect.minY <= 0)
 }
 
 @MainActor @Test func clickingASpeakerAsksForTheName() {

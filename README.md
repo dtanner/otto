@@ -146,11 +146,11 @@ Every meeting has a window. It opens when a recording starts, without taking the
 
 While recording, it shows how long the meeting has been going, the transcript as it is written, the notes once there are any, and **End Meeting**. Closing it doesn't affect the recording. Click a speaker's name, such as "Speaker 2", to say who it is.
 
-Afterward it shows when the meeting began and ended, with the summary, the transcript and the notes on tabs. If the meeting has no summary, **Summarize** has Claude write one from the transcript, as `otto finish` does.
+Afterward it shows when the meeting began and ended, with the summary, the transcript and the notes on tabs. If the meeting has no summary, **Summarize** has Claude write one from the transcript, as `otto finish` does. After a meeting with a Claude session it appears once that session has had 3 minutes to write its own. It finds `claude` in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`; if yours is elsewhere, run `otto finish` in a terminal.
 
 The menu bar lists the 10 most recent meetings. Pick one to open its window, which can copy the page or show its file in Finder. **Open Meetings Folder** has the older ones. A transcript is gone [after 7 days](#what-is-kept), and so is a meeting's place in the list if it has no summary by then.
 
-Opening Otto from Applications starts the menu. If it is already running, that opens the menu on screen, which helps when a full menu bar hides the icon. Turn on **Start at Login** in it to keep it there. After an upgrade, quit it and open Otto again to get the new version. It runs separately from recording, so quitting it doesn't affect a meeting.
+Opening Otto from Applications starts the menu. If it is already running, that opens the menu on screen, which helps when a full menu bar hides the icon; while a meeting window is open, it brings that window to the front instead. Turn on **Start at Login** in it to keep it there. After an upgrade, quit it and open Otto again to get the new version. It runs separately from recording, so quitting it doesn't affect a meeting.
 
 ## Past meetings
 
@@ -287,7 +287,7 @@ just otto status      # any other otto command
 
 `just run` builds, then runs `otto/otto start` with its meetings in `Meetings/` in the checkout, which git ignores, or in `/tmp/otto-meetings` if the checkout is in a cloud-synced folder such as Dropbox. `just clean` removes the build output and `just clean-meetings` those meetings.
 
-Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skills are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build.
+Plain `otto` is the installed release (`which otto` shows which copy that is). `otto/otto`, its prompts and the skills are used as they are, so only Swift changes need `just build`. Don't build while a local build is recording, since it replaces the app. A menu bar app running from the checkout is restarted by the build. After `just run` or `just fake-call` it shows only the test meetings; `just build` puts it back on the real ones.
 
 - Both copies share `~/.config/otto/config.json` and its meetings folder, so only one can record at a time. `just run`, `just stop` and `just otto` keep test meetings apart by setting `MEET_ROOT`, an absolute path that wins over `meetingsDir`. Set it yourself before starting `claude` to try `/otto`. Don't record with both at once: they would compete for the hotkey
 - Local builds share the release's permissions only when signed with the same team's Developer ID certificate, which the build script prefers. With another certificate, macOS treats them as a different app and may ask again when you switch

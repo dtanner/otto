@@ -36,6 +36,9 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
     private var content = ""
     private var shownMarkdown: String?
     private var speakers = Speakers(nil)
+    /// The transcript file as last read. Reading its lines takes long enough in a long meeting to do it only after a change.
+    private var transcriptText = ""
+    private var lines = Transcript("")
     private var timer: Timer?
 
     init(meeting: Meeting, recordingStart: @escaping (Meeting) -> Date? = { meeting in
@@ -160,7 +163,11 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func showTranscript() {
-        let lines = Transcript((try? String(contentsOf: meeting.transcript, encoding: .utf8)) ?? "")
+        let text = (try? String(contentsOf: meeting.transcript, encoding: .utf8)) ?? ""
+        if text != transcriptText {
+            transcriptText = text
+            lines = Transcript(text)
+        }
         speakers = Speakers(try? Data(contentsOf: meeting.speakers))
         guard !lines.lines.isEmpty else {
             return showNotice(recording ? "Listening. What is said shows up here." : "Nothing was said.")

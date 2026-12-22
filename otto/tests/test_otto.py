@@ -68,13 +68,26 @@ class MeetTest(unittest.TestCase):
         self.otto("name", "Speaker 1", "Priya")
         saved = json.loads((self.dir / "speakers.json").read_text())
         self.assertEqual(saved, {"participants": ["Al"], "speakers": {"Speaker 1": {"name": "Priya", "source": "manual"}}})
-        # Once the meeting has ended, its list of who took part follows. The user stays first.
-        info = self.dir / "meeting.json"
-        info.write_text(json.dumps({"purpose": "p", "participants": ["Ted", "Al"]}))
-        self.otto("name", "Speaker 1", "Priya Shah")
-        self.assertEqual(json.loads(info.read_text()), {"purpose": "p", "participants": ["Ted", "Al", "Priya Shah"]})
         bad = subprocess.run([str(OTTO), "name", "Dan", "X"], env=self.env, capture_output=True)
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_naming_updates_who_took_part(self):
+        module, info = self.load(), self.dir / "meeting.json"
+        (self.dir / "speakers.json").write_text(json.dumps({"participants": ["Al"]}))
+        info.write_text(json.dumps({"purpose": "p", "participants": ["Ted", "Al"]}))
+
+        def name(who):
+            with unittest.mock.patch.dict(os.environ, MEET_DIR=str(self.dir)), contextlib.redirect_stdout(io.StringIO()):
+                module.cmd_name(types.SimpleNamespace(speaker="Speaker 1", name=who))
+            return json.loads(info.read_text())
+
+        module.load_config = lambda: {"userName": "Ted"}
+        self.assertEqual(name("Priya Shah"), {"purpose": "p", "participants": ["Ted", "Al", "Priya Shah"]})
+        # A corrected name leaves nothing behind, also when it began with the user's own.
+        self.assertEqual(name("Ted Smith")["participants"], ["Ted Smith", "Al"])
+        self.assertEqual(name("Priya")["participants"], ["Ted", "Al", "Priya"])
+        module.load_config = lambda: module.die("the config file has an error")
+        self.assertEqual(name("Dan")["participants"], ["Ted", "Al", "Dan"])
 
     def watch(self, seconds):
         p = subprocess.Popen([str(OTTO), "watch"], env=self.env, stdout=subprocess.PIPE, text=True)

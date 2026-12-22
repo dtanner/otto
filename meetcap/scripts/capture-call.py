@@ -105,10 +105,10 @@ def main():
     with open(out / "watch.log", "w") as log:
         watch = subprocess.Popen([MEETCAP, "ax-dump", out / "watch", "--app", bundle, "--watch", "7200"],
                                  stdout=log, stderr=log)
-    # One reader for the whole run: each one that ends switches the app's Accessibility tree off for the others.
-    print("Reading the windows for 10 seconds...")
-    time.sleep(10)
     try:
+        # One reader for the whole run: each one that ends switches the app's Accessibility tree off for the others.
+        print("Reading the windows for 10 seconds...")
+        time.sleep(10)
         if watch.poll() is not None:
             print((out / "watch.log").read_text())
             sys.exit("Fix that and run this again.")

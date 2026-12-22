@@ -269,8 +269,11 @@ def update_participants(folder):
         known = meeting["participants"]
     except (OSError, ValueError, KeyError, TypeError):
         return
-    # The user comes first in the list, and stays so without reading the config.
-    meeting["participants"] = participants(folder, {"userName": known[0] if known else ""})
+    try:
+        config = load_config()
+    except SystemExit:
+        config = {"userName": known[0] if known else ""}  # the user comes first in the list
+    meeting["participants"] = participants(folder, config)
     write_atomic(path, json.dumps(meeting, indent=2, ensure_ascii=False) + "\n")
 
 
