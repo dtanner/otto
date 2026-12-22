@@ -38,6 +38,8 @@ struct Config: Codable, Equatable {
     /// The command that opens a terminal tab for a meeting started from the menu (used by `otto open`). `{script}` is
     /// the script to run in it, `{folder}` the meeting's folder, `{name}` its name.
     var terminal = ["open", "-a", "Terminal", "{script}"]
+    /// Whether the menu bar app opens the meeting window when a meeting starts recording.
+    var showMeetingWindow = true
     /// 1-based mic channel.
     var micChannel = 1
 
@@ -79,6 +81,7 @@ struct Config: Codable, Equatable {
         codeDirs = try value(.codeDirs, d.codeDirs)
         folders = try value(.folders, d.folders)
         terminal = try value(.terminal, d.terminal)
+        showMeetingWindow = try value(.showMeetingWindow, d.showMeetingWindow)
         micChannel = try value(.micChannel, d.micChannel)
     }
 

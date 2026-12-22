@@ -18,13 +18,13 @@ test:
 lint:
     swiftlint lint --strict --quiet
 
-# Build "meetcap/dist/Otto.app"
-build:
-    meetcap/scripts/build-app.sh
+# Build "meetcap/dist/Otto.app". If its menu bar app was open, it opens again, on the meetings folder `root` if given
+build root="":
+    MEET_ROOT="{{root}}" meetcap/scripts/build-app.sh
 
 # Build, then start a meeting with this checkout, kept apart from real ones. Takes the arguments of `otto start`
 [positional-arguments]
-run *args: not-recording build
+run *args: not-recording (build dev_meetings)
     MEET_ROOT="{{dev_meetings}}" otto/otto start "$@"
 
 # Run any `otto` command with this checkout on the meetings of `just run`, such as `just otto status`. Doesn't build
@@ -39,6 +39,10 @@ stop:
 # Play a fake call and check echo cancellation on this Mac's mic and speakers. `--voice`: read lines over it too
 echo-check *args: not-recording build
     meetcap/scripts/echo-check.py {{args}}
+
+# Build, then record a fake call with three voices, to see the meeting window work. `--keep`: go on recording after it
+fake-call *args: not-recording (build dev_meetings)
+    MEET_ROOT="{{dev_meetings}}" meetcap/scripts/fake-call.py {{args}}
 
 # Remove the build output. Meetings stay
 clean: not-recording

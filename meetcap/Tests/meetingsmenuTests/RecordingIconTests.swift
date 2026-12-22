@@ -32,16 +32,17 @@ import Testing
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("recording-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    #expect(StartMeeting.recordingStart(in: root) == nil)
+    #expect(StartMeeting.recording(in: root) == nil)
     try "\(root.path)\n".write(to: root.appendingPathComponent(".current"), atomically: true, encoding: .utf8)
-    #expect(StartMeeting.recordingStart(in: root) == nil)
+    #expect(StartMeeting.recording(in: root) == nil)
 
     let pid = root.appendingPathComponent("meetcap.pid"), start = Date(timeIntervalSince1970: 1_000_000)
     try "\(ProcessInfo.processInfo.processIdentifier)\n".write(to: pid, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.modificationDate: start], ofItemAtPath: pid.path)
-    #expect(StartMeeting.recordingStart(in: root, bootTime: start.addingTimeInterval(-1)) == start)
+    #expect(StartMeeting.recording(in: root, bootTime: start.addingTimeInterval(-1))
+        == Recording(folder: URL(fileURLWithPath: root.path, isDirectory: true), start: start))
     // Left over from before a power loss, the id may be another program's.
-    #expect(StartMeeting.recordingStart(in: root, bootTime: start.addingTimeInterval(1)) == nil)
+    #expect(StartMeeting.recording(in: root, bootTime: start.addingTimeInterval(1)) == nil)
     #expect(StartMeeting.bootTime < Date())
     #expect(StartMeeting.bootTime > Date(timeIntervalSince1970: 1_000_000_000))
 }

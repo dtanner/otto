@@ -68,6 +68,11 @@ class MeetTest(unittest.TestCase):
         self.otto("name", "Speaker 1", "Priya")
         saved = json.loads((self.dir / "speakers.json").read_text())
         self.assertEqual(saved, {"participants": ["Al"], "speakers": {"Speaker 1": {"name": "Priya", "source": "manual"}}})
+        # Once the meeting has ended, its list of who took part follows. The user stays first.
+        info = self.dir / "meeting.json"
+        info.write_text(json.dumps({"purpose": "p", "participants": ["Ted", "Al"]}))
+        self.otto("name", "Speaker 1", "Priya Shah")
+        self.assertEqual(json.loads(info.read_text()), {"purpose": "p", "participants": ["Ted", "Al", "Priya Shah"]})
         bad = subprocess.run([str(OTTO), "name", "Dan", "X"], env=self.env, capture_output=True)
         self.assertNotEqual(bad.returncode, 0)
 

@@ -257,7 +257,21 @@ def cmd_name(args):
         die(f"expected \"Speaker N\", got \"{args.speaker}\"")
     root.setdefault("speakers", {})[args.speaker] = {"name": args.name, "source": "manual"}
     write_atomic(path, json.dumps(root, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    update_participants(folder)
     print(f"{args.speaker} is {args.name}")
+
+
+def update_participants(folder):
+    """Who took part is kept in meeting.json when the meeting ends, so a speaker named later has to get there too."""
+    path = folder / "meeting.json"
+    try:
+        meeting = json.loads(path.read_text())
+        known = meeting["participants"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    # The user comes first in the list, and stays so without reading the config.
+    meeting["participants"] = participants(folder, {"userName": known[0] if known else ""})
+    write_atomic(path, json.dumps(meeting, indent=2, ensure_ascii=False) + "\n")
 
 
 # --- events
