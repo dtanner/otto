@@ -18,6 +18,8 @@ struct Meeting: Equatable {
     var transcript: URL { folder.appendingPathComponent("transcript.txt") }
     var speakers: URL { folder.appendingPathComponent("speakers.json") }
     var hasSummary: Bool { Meeting.hasText(summary) }
+    /// Whether a Claude session took part, which writes the summary when the meeting ends.
+    var hasSession: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(".responder").path) }
 
     /// The line under the window's title. `recordingSince` is nil once the meeting is over.
     func status(recordingSince: Date?, now: Date = Date()) -> String {
@@ -40,7 +42,6 @@ struct Meeting: Equatable {
         if hasSummary { return .written }
         if isWriting { return .beingWritten }
         if !Meeting.hasText(transcript) { return .nothingSaid }
-        let hasSession = FileManager.default.fileExists(atPath: folder.appendingPathComponent(".responder").path)
         if hasSession, let ended, now.timeIntervalSince(ended) < 120 {
             return .beingWritten
         }

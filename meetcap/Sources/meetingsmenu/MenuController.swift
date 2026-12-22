@@ -175,14 +175,23 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func endMeeting() {
         guard let recording = StartMeeting.recording() else { return }
+        let hasSession = { Meeting(folder: recording.folder)?.hasSession == true }
         let alert = NSAlert()
         alert.messageText = "End the meeting?"
-        alert.informativeText = "Recording stops, and the meeting's Claude session writes the summary."
+        alert.informativeText = hasSession() ? "Recording stops, and the meeting's Claude session writes the summary."
+            : "Recording stops. The meeting has no Claude session, so it gets a summary only if you ask for one in its window."
         alert.addButton(withTitle: "End Meeting")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         // The meeting may have ended, and another begun, while the question was open.
         guard alert.runModal() == .alertFirstButtonReturn, StartMeeting.recording() == recording else { return }
+        // A session may have joined while the question was open.
+        guard hasSession() else {
+            StartMeeting.run(["stop", "--no-wait"], folder: recording.folder) { problem in
+                if let problem { NSAlert.show("Could not end the meeting", problem) }
+            }
+            return
+        }
         // This waits for the summary, so it also fails when that takes minutes or no Claude session is left to write one.
         let id = recording.folder.lastPathComponent
         windows.setWriting(id, true)
