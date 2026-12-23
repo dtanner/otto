@@ -99,7 +99,7 @@ actor TriggerEngine {
             if start <= armed.until {
                 let instruction = afterPhrase ?? text
                 // "Hey Otto" said after the key press: keep listening for the instruction.
-                guard Self.hasWords(instruction) else { return arm(armed.source, from: end, asked: end, now: now) }
+                guard Self.hasWords(instruction) else { return arm(armed.source, from: end, asked: start, now: now) }
                 self.armed = nil
                 return send(TriggerEvent(.ask, source: armed.source, text: instruction, at: start))
             }
@@ -109,7 +109,7 @@ actor TriggerEngine {
         if Self.hasWords(afterPhrase) {
             send(TriggerEvent(.ask, source: .wake, text: afterPhrase, at: start))
         } else {
-            arm(.wake, from: end.addingTimeInterval(-Self.grace), asked: end, now: now)
+            arm(.wake, from: end.addingTimeInterval(-Self.grace), asked: start, now: now)
         }
     }
 
@@ -120,7 +120,8 @@ actor TriggerEngine {
         send(TriggerEvent(.notes, at: time))
     }
 
-    /// `asked` is when the key was pressed or the phrase was said, which can be before a mute that is already known.
+    /// `asked` is when the key was pressed or the line with the phrase began, which can be before a mute that is already
+    /// known.
     private func arm(_ source: TriggerEvent.Source, from: Date, asked: Date, now: Date) {
         nextID += 1
         let id = nextID

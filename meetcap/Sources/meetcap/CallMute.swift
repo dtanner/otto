@@ -41,7 +41,8 @@ struct MuteState {
     private(set) var isMuted = false
     /// Newest last. Audio is judged a moment after it was heard, so the last few changes are kept.
     private var changes: [(time: Date, isMuted: Bool)] = []
-    private var lastRead = Date.distantPast
+    private(set) var lastRead = Date.distantPast
+    var lastMute: Date? { changes.last(where: \.isMuted)?.time }
 
     /// Returns whether the state changed.
     mutating func update(_ reading: Reading, at now: Date) -> Bool {
@@ -77,6 +78,7 @@ final class CallMute: Sendable {
     private nonisolated(unsafe) var found: AXUIElement?
     private nonisolated(unsafe) var nextSearch = Date.distantPast
     private nonisolated(unsafe) var searchPause = CallMute.shortestPause
+    private nonisolated(unsafe) var hold = MicHold()
     private nonisolated(unsafe) var inCall = false
     private nonisolated(unsafe) var nextCallCheck = Date.distantPast
     /// The running app, with whether its web accessibility tree was off before.
@@ -84,6 +86,9 @@ final class CallMute: Sendable {
 
     private static let shortestPause: TimeInterval = 1
     private static let longestPause: TimeInterval = 15
+    /// Several searches fit in the time that a mute outlasts an unreadable button.
+    private static let longestPauseWhileMuted: TimeInterval = 3
+    private static let longestSearch: TimeInterval = 2
 
     init(_ button: MuteButton, callApps: [String]) {
         (self.button, self.callApps) = (button, callApps)
@@ -91,8 +96,11 @@ final class CallMute: Sendable {
 
     var isMuted: Bool { state.withLock { $0.isMuted } }
 
-    /// `action` gets the time of each mute.
-    func whenMuted(_ action: @escaping @Sendable (Date) -> Void) { onMute.withLock { $0 = action } }
+    /// `action` gets the time of each mute, first of the last one so far.
+    func whenMuted(_ action: @escaping @Sendable (Date) -> Void) {
+        onMute.withLock { $0 = action }
+        if let last = state.withLock({ $0.lastMute }) { action(last) }
+    }
 
     func start() {
         queue.sync {
@@ -119,12 +127,22 @@ final class CallMute: Sendable {
         let (out, continuation) = AsyncStream.makeStream(of: AudioFrame.self, bufferingPolicy: .unbounded)
         let task = Task {
             for await frame in frames {
+                await waitForReading(after: frame.arrival)
                 continuation.yield(state.withLock { $0.wasMuted(at: frame.arrival) } ? frame.silenced : frame)
             }
             continuation.finish()
         }
         continuation.onTermination = { _ in task.cancel() }
         return out
+    }
+
+    /// While muted, a frame may already be from after the unmute that the next reading finds. The limit counts from when
+    /// it was heard, so the mic never falls further behind than that.
+    private func waitForReading(after time: Date) async {
+        let end = time.addingTimeInterval(0.4)
+        while state.withLock({ $0.isMuted && $0.lastRead < time }), Date() < end, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     private func poll() {
@@ -142,7 +160,10 @@ final class CallMute: Sendable {
     private func read() -> MuteState.Reading {
         let now = Date()
         if now >= nextCallCheck {
-            inCall = appsHoldingMic(callApps) == [button.bundleID]
+            let holding = appsHoldingMic(callApps)
+            // `callApps` can list a helper of the app too.
+            let others = holding.filter { $0 != button.bundleID && !$0.hasPrefix(button.bundleID + ".") }
+            inCall = hold.update(isHeld: !holding.isEmpty, at: now) != nil && others.isEmpty
             nextCallCheck = now.addingTimeInterval(1)
         }
         guard inCall else {
@@ -157,14 +178,15 @@ final class CallMute: Sendable {
         guard now >= nextSearch, AXIsProcessTrusted() else { return .unreadable }
         found = search()
         nextSearch = Date().addingTimeInterval(searchPause)
-        searchPause = min(2 * searchPause, Self.longestPause)
+        searchPause = min(2 * searchPause, isMuted ? Self.longestPauseWhileMuted : Self.longestPause)
         return found.flatMap(isMuted).map { $0 ? .muted : .on } ?? .unreadable
     }
 
     private func search() -> AXUIElement? {
         guard let reader = reader() else { return nil }
+        let end = Date().addingTimeInterval(Self.longestSearch)
         for window in reader.windows() {
-            let element = reader.first(under: window, isCancelled: { isStopped.withLock { $0 } }, where: {
+            let element = reader.first(under: window, isCancelled: { Date() > end || isStopped.withLock { $0 } }, where: {
                 button.isMuted(role: $0.role, title: $0.title) != nil
             })
             if let element { return element }
@@ -185,7 +207,7 @@ final class CallMute: Sendable {
         let reader = known?.reader ?? AXReader(pid: pid)
         // Before every search: another reader that ends, such as `meetcap huddle`, turns the tree off.
         let wasOn = reader.setManualAccessibility(true)
-        opened = (pid, reader, known?.restoreManual ?? !wasOn)
+        opened = (pid, reader, known?.restoreManual == true || !wasOn)
         return reader
     }
 }

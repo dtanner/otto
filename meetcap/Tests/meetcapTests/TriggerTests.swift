@@ -82,8 +82,8 @@ private func say(_ engine: TriggerEngine, _ text: String, _ start: Double, _ end
     await engine.hotkey(at: at(0))
     await engine.muted(at: at(2))
     await say(engine, "Yes, Friday works.", 5, 6)
-    // The mute is known before the line with the wake phrase.
-    await engine.muted(at: at(22.5))
+    // The mute is known before the line with the wake phrase, whose end can be a moment after it.
+    await engine.muted(at: at(21.9))
     await say(engine, "Hey Otto.", 21, 22)
     await say(engine, "I agree.", 25, 26)
     #expect(log.events.isEmpty)
