@@ -5,7 +5,10 @@ The meeting's files are in `{folder}`. Read what the first request needs, the su
 - `summary.md`: summary, decisions, action items, open questions
 - `items.json`: the same decisions, action items and questions, one by one
 - `notes.md`: notes taken during the meeting
-- `transcript.txt`: who said what and when, from speech recognition, so read past misheard words. It is deleted after some days
+
+For who said what, run `otto show {meeting} --transcript`, not the file: it fills in the speakers' names and sorts the lines. It is from speech recognition, so read past misheard words. The transcript is deleted after some days.
+
+To name a speaker, run `{env} otto name "Speaker 2" "Priya"`. Without the first part it changes the last meeting recorded, which may be another one.
 
 `otto show {meeting}` prints the meeting, `otto items` lists open work across meetings, and `otto item ID done` closes an item.
 

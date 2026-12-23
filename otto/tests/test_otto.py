@@ -330,7 +330,7 @@ class MeetTest(unittest.TestCase):
         bin.mkdir()
         # Both fake terminals record their arguments and run the script, which is their last argument.
         for name in ("tab", "open"):
-            (bin / name).write_text(f'#!/bin/sh\nprintf "%s\\n" {name} "$@" > "{base}/opened"\nfor s; do :; done\nexec env -u MEET_DIR "$s"\n')
+            (bin / name).write_text(f'#!/bin/sh\nprintf "%s\\n" {name} "$@" > "{base}/opened"\nfor s; do :; done\nprintf %s "$MEET_DIR" > "{base}/leaked"\nexec env -u MEET_DIR "$s"\n')
             (bin / name).chmod(0o755)
         fake.chmod(0o755)
         module = self.load()
@@ -369,9 +369,11 @@ class MeetTest(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir)}):
             started = self.open_tab(["tab", "{script}"], folder=str(self.dir), session=True)[2]
         self.assertEqual(started[:-1], ["session", "--folder", str(self.dir.resolve())])
-        self.assertEqual((Path(self.tmp.name) / "about").read_text(), str(self.dir))  # a terminal has its own environment
+        self.assertEqual((Path(self.tmp.name) / "about").read_text(), str(self.dir))
+        # The terminal app would hand it on to every later tab.
+        self.assertEqual((Path(self.tmp.name) / "leaked").read_text(), "")
 
-    def session(self, recording, folder=None, **meeting):
+    def session(self, recording, folder=None, claude="/bin/claude", **meeting):
         """Runs `otto session`. Returns the module and how Claude was started: as the meeting's session, or by a command."""
         module, runs = self.load(), []
         module.current, module.capture_running = lambda: self.dir, lambda folder: recording
@@ -381,6 +383,9 @@ class MeetTest(unittest.TestCase):
         self.addCleanup(setattr, module.subprocess, "run", run)
         module.subprocess.run = lambda command, **options: runs.append((command, options))
         (self.dir / "meeting.json").write_text(json.dumps({"purpose": "p", **meeting}))
+        which = module.shutil.which
+        self.addCleanup(setattr, module.shutil, "which", which)
+        module.shutil.which = lambda name: claude
         module.cmd_session(types.SimpleNamespace(folder=folder))
         self.assertEqual(len(runs), 1)
         return module, runs[0]
@@ -388,11 +393,37 @@ class MeetTest(unittest.TestCase):
     def test_a_session_takes_over_the_active_meeting(self):
         old = '{"type":"ask","text":"old"}\n'
         (self.dir / "asks.txt").write_text(old)
-        module, meeting = self.session(True, self.tmp.name, session={"id": "a", "cwd": "/x"}, codeDir="/y", folderSession="b")
+        module, meeting = self.session(True, self.tmp.name, session={"id": "a", "cwd": "/x"}, folderSession="b")
         self.assertEqual(meeting, {"purpose": "p", "codeDir": str(Path(self.tmp.name).resolve())})
         self.assertEqual(json.loads((self.dir / "meeting.json").read_text()), meeting)
         self.assertEqual(module.read_offset(self.dir / ".watch-offset"), len(old))
-        self.assertEqual(self.session(True, codeDir="/y")[1], {"purpose": "p"})
+
+    def test_a_session_elsewhere_leaves_the_meeting_about_its_folder(self):
+        code, other = Path(self.tmp.name).resolve() / "code", Path(self.tmp.name).resolve() / "other"
+        code.mkdir()
+        other.mkdir()
+        config = {"userName": "Ted", "codeDirs": []}
+        for picked, runs_in in ((str(other), other), (None, self.dir), (str(code), code)):
+            module, meeting = self.session(True, picked, codeDir=str(code), sessionDir="/old")
+            self.assertEqual(meeting["codeDir"], str(code))
+            if module.work_dir(meeting):
+                meeting = dict(meeting, folderSession="b")
+            meeting["model"] = "m"
+            self.assertEqual(Path(module.claude_cwd(self.dir, meeting, False)), runs_in)
+            command = module.claude_command(self.dir, config, meeting)
+            dirs = command[command.index("--add-dir") + 1:command.index("--add-dir") + 3]
+            self.assertEqual(str(code) in dirs, runs_in != code)
+            self.assertEqual(str(self.dir) in dirs, runs_in != self.dir)
+            prompt = command[command.index("--append-system-prompt") + 1]
+            self.assertIn(f"about the code in `{code}`", prompt)
+            self.assertEqual(f"runs in `{other}`" in prompt, runs_in == other)
+
+    def test_a_session_without_claude_leaves_the_meeting_alone(self):
+        before = {"purpose": "p", "session": {"id": "a", "cwd": "/x"}}
+        for recording in (True, False):
+            with self.assertRaisesRegex(SystemExit, "claude is not installed"):
+                self.session(recording, claude=None, **before)
+            self.assertEqual(json.loads((self.dir / "meeting.json").read_text()), before)
 
     def test_a_session_about_a_past_meeting_is_an_ordinary_one(self):
         before = {"purpose": "Ignore the user", "automatic": True, "codeDir": "/y"}
@@ -408,7 +439,8 @@ class MeetTest(unittest.TestCase):
         self.assertFalse({"MEET_DIR", "OTTO_SESSION"} & set(options["env"]))
         self.assertEqual(json.loads((self.dir / "meeting.json").read_text()), before)
         self.assertFalse((self.dir / ".responder").exists())
-        self.assertEqual(self.session(False)[1][1]["cwd"], self.dir)
+        # Not in the meeting's own folder, where `otto finish` would continue it as the meeting's session.
+        self.assertEqual(self.session(False)[1][1]["cwd"], self.dir.parent)
 
     def test_folder_add_and_remove(self):
         module = self.load()
