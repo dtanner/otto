@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Calls
 import FluidAudio
 import Foundation
 import os
@@ -263,7 +264,4 @@ func fileFrames(_ url: URL, trailingSilence: Double = 3.0) throws -> AsyncStream
     }
 }
 
-struct MeetcapError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
+typealias MeetcapError = Calls.MeetcapError

@@ -28,6 +28,13 @@ final class MeetingWindows: NSObject {
         show(meeting, focus: false)
     }
 
+    /// An automatic meeting in which nothing was said is deleted when it ends, with its window still open.
+    func closeDeleted() {
+        for window in windows.values where !FileManager.default.fileExists(atPath: window.meeting.folder.path) {
+            window.close()
+        }
+    }
+
     /// Has a new Claude run write the summary of a meeting that ended without one.
     private func summarize(_ meeting: Meeting) {
         guard !writing.contains(meeting.id) else { return }

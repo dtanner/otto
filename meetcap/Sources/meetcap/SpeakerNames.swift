@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Calls
 import Foundation
 
 let slackBundleID = "com.tinyspeck.slackmacgap"

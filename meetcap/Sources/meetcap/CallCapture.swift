@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Calls
 import CoreAudio
 import Darwin
 import Foundation
@@ -29,12 +30,6 @@ final class CallCapture: @unchecked Sendable {
     struct Signature: Equatable {
         var processes: [AudioObjectID]
         var outputUID: String
-    }
-
-    struct TappedProcess {
-        let object: AudioObjectID
-        let pid: pid_t
-        let name: String
     }
 
     init(apps: [String], meter: Bool) {
@@ -107,7 +102,7 @@ final class CallCapture: @unchecked Sendable {
 
     /// Without the system-audio permission a tap delivers exact zeros and no error, so warn when a tapped
     /// process says it is playing but nothing comes through.
-    private func checkSilence(_ stats: (callbacks: Int, frames: Int, peak: Float), _ processes: [TappedProcess]) {
+    private func checkSilence(_ stats: (callbacks: Int, frames: Int, peak: Float), _ processes: [AudioProcess]) {
         if meter { report("  [call tap: \(stats.callbacks) buffers, \(stats.frames) frames]") }
         let playing = processes.contains {
             ((try? read($0.object, kAudioProcessPropertyIsRunningOutput, UInt32.self)) ?? 0) != 0
@@ -118,28 +113,6 @@ final class CallCapture: @unchecked Sendable {
                 + "Privacy & Security > Screen & System Audio Recording (System Audio Recording Only)]")
         }
         warnedSilence = true
-    }
-}
-
-/// The audio processes of the call apps, helpers included.
-private func matchingProcesses(apps: [String]) -> [CallCapture.TappedProcess] {
-    guard let objects = try? readArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, AudioObjectID.self)
-    else { return [] }
-    return objects.compactMap { object in
-        let bundleID = (try? readString(object, kAudioProcessPropertyBundleID)) ?? ""
-        let pid = (try? read(object, kAudioProcessPropertyPID, pid_t.self)) ?? -1
-        let name = executableName(pid)
-        let match = apps.contains { app in
-            (!bundleID.isEmpty && (bundleID == app || bundleID.hasPrefix(app + "."))) || name == app
-        }
-        return match ? CallCapture.TappedProcess(object: object, pid: pid, name: bundleID.isEmpty ? name : bundleID) : nil
-    }
-}
-
-/// Whether a call app is using a microphone now, which Teams and Slack do during a call.
-func isRecording(apps: [String]) -> Bool {
-    matchingProcesses(apps: apps).contains {
-        ((try? read($0.object, kAudioProcessPropertyIsRunningInput, UInt32.self)) ?? 0) != 0
     }
 }
 
@@ -235,69 +208,7 @@ private final class ActiveTap {
     }
 }
 
-/// Every process Core Audio knows as an audio client: object, pid, bundle ID, executable, and whether it is
-/// playing or recording now. For finding the bundle IDs of a call app and its helpers.
-func listAudioProcesses() throws -> [String] {
-    let objects = try readArray(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList, AudioObjectID.self)
-    return objects.map { object in
-        let bundleID = (try? readString(object, kAudioProcessPropertyBundleID)) ?? ""
-        let pid = (try? read(object, kAudioProcessPropertyPID, pid_t.self)) ?? -1
-        let output = ((try? read(object, kAudioProcessPropertyIsRunningOutput, UInt32.self)) ?? 0) != 0
-        let input = ((try? read(object, kAudioProcessPropertyIsRunningInput, UInt32.self)) ?? 0) != 0
-        let state = [output ? "playing" : nil, input ? "recording" : nil].compactMap { $0 }.joined(separator: ",")
-        return "\(pid)\t\(bundleID.isEmpty ? "-" : bundleID)\t\(executableName(pid))\t\(state)"
-    }
-}
-
-// MARK: - Core Audio property helpers
-
-private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(
-        mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-}
-
-private func check(_ status: OSStatus, _ what: String) throws {
-    guard status == noErr else { throw MeetcapError("\(what) failed (OSStatus \(status))") }
-}
-
-private func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _: T.Type) throws -> T {
-    var addr = address(selector)
-    var size = UInt32(MemoryLayout<T>.size)
-    let value = UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<T>.size, alignment: MemoryLayout<T>.alignment)
-    defer { value.deallocate() }
-    try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, value), "read property \(selector)")
-    return value.load(as: T.self)
-}
-
-private func readArray<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _: T.Type) throws -> [T] {
-    var addr = address(selector)
-    var size: UInt32 = 0
-    try check(AudioObjectGetPropertyDataSize(object, &addr, 0, nil, &size), "size of property \(selector)")
-    let count = Int(size) / MemoryLayout<T>.stride
-    guard count > 0 else { return [] }
-    let values = UnsafeMutablePointer<T>.allocate(capacity: count)
-    defer { values.deallocate() }
-    try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, values), "read property \(selector)")
-    return Array(UnsafeBufferPointer(start: values, count: Int(size) / MemoryLayout<T>.stride))
-}
-
-private func readString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) throws -> String {
-    var addr = address(selector)
-    var size = UInt32(MemoryLayout<CFString?>.size)
-    var value: Unmanaged<CFString>?
-    try check(AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &value), "read property \(selector)")
-    return value?.takeRetainedValue() as String? ?? ""
-}
-
 private func defaultOutputUID() throws -> String {
     let device = try read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID.self)
     return try readString(device, kAudioDevicePropertyDeviceUID)
-}
-
-private func executableName(_ pid: pid_t) -> String {
-    guard pid > 0 else { return "" }
-    var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
-    let length = proc_pidpath(pid, &path, UInt32(path.count))
-    guard length > 0 else { return "" }
-    return URL(fileURLWithPath: String(decoding: path.prefix(Int(length)), as: UTF8.self)).lastPathComponent
 }

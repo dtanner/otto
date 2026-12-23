@@ -126,7 +126,7 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     let controller = MenuController()
     controller.fill(menu, with: Meeting.recent(in: root, limit: 10), folders: [SavedFolder(name: "Billing", path: "~/b")], recent: [], active: nil)
     #expect(menu.items.map(\.title) == [
-        "Start Meeting", "", "Recent meetings", "A purpose", "", "Open Meetings Folder", "Open Config File",
+        "Start Meeting", "Record Calls Automatically", "", "Recent meetings", "A purpose", "", "Open Meetings Folder", "Open Config File",
         "", "Start at Login", "Quit",
     ])
     #expect(menu.items[0].submenu?.items.map(\.title) == [
@@ -145,7 +145,7 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     controller.fill(menu, with: [], folders: nil, recent: [], active: nil)
     #expect(menu.items[0].submenu?.items[2].title == "The config file has an error")
     controller.fill(menu, with: [], folders: [], recent: [], active: Meeting.recent(in: root, limit: 1).first)
-    #expect(menu.items.map(\.title).prefix(4) == ["Active Meeting", "End Meeting…", "", "No meetings yet"])
+    #expect(menu.items.map(\.title).prefix(5) == ["Active Meeting", "End Meeting…", "Record Calls Automatically", "", "No meetings yet"])
     #expect(menu.items[0].submenu == nil)
     #expect(menu.items[0].subtitle == "A purpose")
     #expect((menu.items[0].representedObject as? Meeting)?.title == "A purpose")

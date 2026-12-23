@@ -49,15 +49,18 @@ let package = Package(
             cxxSettings: webrtcDefines.map { .define($0.0, to: $0.1) } + webrtcRoots.map { .headerSearchPath($0) }
                 + webrtcCxxFlags
         ),
+        // What the call apps are doing, for both programs.
+        .target(name: "Calls"),
         .executableTarget(
             name: "meetcap",
-            dependencies: ["CEchoCanceller", .product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: ["CEchoCanceller", "Calls", .product(name: "FluidAudio", package: "FluidAudio")],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", infoPlist]),
             ]
         ),
         // The menu bar app with the recent summaries.
-        .executableTarget(name: "meetingsmenu", dependencies: [.product(name: "Markdown", package: "swift-markdown")]),
+        .executableTarget(name: "meetingsmenu", dependencies: ["Calls", .product(name: "Markdown", package: "swift-markdown")]),
+        .testTarget(name: "CallsTests", dependencies: ["Calls"]),
         .testTarget(name: "meetingsmenuTests", dependencies: ["meetingsmenu"]),
         .testTarget(name: "meetcapTests", dependencies: ["meetcap"]),
     ],

@@ -1,3 +1,4 @@
+import Calls
 import Foundation
 
 /// A folder the user often has meetings about. `otto` expands a `~` in the path.
@@ -39,6 +40,13 @@ enum StartMeeting {
         struct Config: Decodable { var showMeetingWindow: Bool? }
         let config = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Config.self, from: $0) }
         return config?.showMeetingWindow ?? true
+    }
+
+    /// The apps whose calls Otto knows, as in meetcap's Config.
+    static func callApps(in file: URL = configFile) -> [String] {
+        struct Config: Decodable { var callApps: [String]? }
+        let config = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Config.self, from: $0) }
+        return config?.callApps ?? CallWatcher.sources.map(\.bundleID)
     }
 
     static let bootTime: Date = {
