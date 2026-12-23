@@ -57,6 +57,13 @@ final class MeetingWindows: NSObject {
         }
     }
 
+    /// In the user's terminal. `otto` tells whether the meeting is still recording, which may have changed since the click.
+    private func startSession(about meeting: Meeting, in folder: String?) {
+        StartMeeting.run(["open", "--session"] + (folder.map { ["--folder=\($0)"] } ?? []), folder: meeting.folder) { problem in
+            if let problem { NSAlert.show("Could not start the Claude session", problem) }
+        }
+    }
+
     func show(_ meeting: Meeting, focus: Bool = true) {
         let window: MeetingWindow
         if let open = windows[meeting.id] {
@@ -68,6 +75,7 @@ final class MeetingWindows: NSObject {
             window.onEnd = { [weak self] in self?.onEnd?() }
             window.onSummarize = { [weak self] in self?.summarize(meeting) }
             window.onRename = { [weak self] in self?.rename($0, to: $1, in: meeting) }
+            window.onSession = { [weak self] in self?.startSession(about: meeting, in: $0) }
             windows[meeting.id] = window
             NotificationCenter.default.addObserver(self, selector: #selector(closed), name: NSWindow.willCloseNotification, object: window.window)
         }

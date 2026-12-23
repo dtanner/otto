@@ -11,6 +11,11 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shownTime: String?
     private let windows = MeetingWindows()
     private let calls = CallRecorder()
+    private let start = FolderMenu(question: "Which folder is the meeting about?", verb: "Start Meeting") { folder in
+        StartMeeting.run(["open"] + (folder.map { ["--folder=\($0)"] } ?? [])) { problem in
+            if let problem { NSAlert.show("Could not start the meeting", problem) }
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.shortcuts()
@@ -77,7 +82,9 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = active
             add(menu, "End Meeting…", #selector(endMeeting))
         } else {
-            menu.addItem(withTitle: "Start Meeting", action: nil, keyEquivalent: "").submenu = startMenu(folders?.map(\.name), recent)
+            let submenu = NSMenu()
+            start.fill(submenu, folders: folders?.map(\.name), recent: recent)
+            menu.addItem(withTitle: "Start Meeting", action: nil, keyEquivalent: "").submenu = submenu
         }
         let automatic = add(menu, "Record Calls Automatically", #selector(toggleCalls))
         automatic.state = calls.isOn ? .on : .off
@@ -99,35 +106,6 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, "Quit", #selector(quit))
     }
 
-    private func startMenu(_ folders: [String]?, _ recent: [URL]) -> NSMenu {
-        let menu = NSMenu()
-        add(menu, "No Folder", #selector(startWithoutFolder))
-        menu.addItem(.separator())
-        for folder in folders ?? [] {
-            add(menu, folder, #selector(startInFolder)).representedObject = folder
-        }
-        if folders == nil { menu.addItem(withTitle: "The config file has an error", action: nil, keyEquivalent: "") }
-        if folders != [] { menu.addItem(.separator()) }
-        if !recent.isEmpty {
-            menu.addItem(.sectionHeader(title: "Recent"))
-            for (folder, label) in zip(recent, RecentFolders.labels(recent, saved: folders ?? [])) {
-                let item = add(menu, label, #selector(startInFolder))
-                item.toolTip = folder.path
-                item.representedObject = folder.path
-            }
-            menu.addItem(.separator())
-        }
-        add(menu, "Choose Folder…", #selector(chooseFolder))
-        if let folders, !folders.isEmpty {
-            let remove = NSMenu()
-            for folder in folders {
-                add(remove, folder + "…", #selector(removeFolder)).representedObject = folder
-            }
-            menu.addItem(withTitle: "Remove Folder", action: nil, keyEquivalent: "").submenu = remove
-        }
-        return menu
-    }
-
     @discardableResult
     private func add(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -147,37 +125,6 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         formatter.timeStyle = .short
         formatter.doesRelativeDateFormatting = true
         return formatter.string(from: date)
-    }
-
-    @objc private func startWithoutFolder() { start(in: nil) }
-
-    @objc private func startInFolder(_ sender: NSMenuItem) {
-        guard let folder = sender.representedObject as? String else { return }
-        start(in: folder)
-    }
-
-    @objc private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.message = "Which folder is the meeting about?"
-        panel.prompt = "Start Meeting"
-        let keep = KeepFolderView()
-        panel.accessoryView = keep
-        panel.isAccessoryViewDisclosed = true
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        guard let name = keep.name(for: folder) else { return start(in: folder.path) }
-        StartMeeting.run(["folder", "add", "--", name, folder.path]) { [weak self] problem in
-            // The meeting starts either way; only keeping the folder failed.
-            self?.start(in: problem == nil ? name : folder.path)
-            if let problem { NSAlert.show("Could not keep the folder in the menu", problem) }
-        }
-    }
-
-    /// `folder` is a path or the name of a saved folder.
-    private func start(in folder: String?) {
-        meet(["open"] + (folder.map { ["--folder=\($0)"] } ?? []), "Could not start the meeting")
     }
 
     @objc private func endMeeting() {
@@ -209,18 +156,6 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func removeFolder(_ sender: NSMenuItem) {
-        guard let folder = sender.representedObject as? String else { return }
-        let alert = NSAlert()
-        alert.messageText = "Remove “\(folder)” from the menu?"
-        alert.informativeText = "The folder itself and its meetings stay."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        meet(["folder", "remove", "--", folder], "Could not remove the folder")
-    }
-
     /// In the text editor: the default app for .json files may be a whole IDE.
     @objc private func openConfig() {
         let file = StartMeeting.configFile
@@ -238,12 +173,6 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
-    }
-
-    private func meet(_ arguments: [String], _ failure: String) {
-        StartMeeting.run(arguments) { problem in
-            if let problem { NSAlert.show(failure, problem) }
-        }
     }
 
     @objc private func openMeeting(_ sender: NSMenuItem) {

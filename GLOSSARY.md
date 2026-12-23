@@ -29,3 +29,6 @@ A meeting that automatic call recording started, as opposed to one the user star
 **Meeting window**:
 The window for one meeting: its live transcript while it records, and its transcript, summary and notes afterward.
 _Avoid_: summary window, transcript popup
+
+**Follow-up session**:
+A Claude session about a meeting that is over, started from its meeting window. It works with the meeting's files, and doesn't take part in the meeting or write its summary.

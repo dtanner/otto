@@ -11,6 +11,9 @@
                                      there is none (used by the /otto skill)
   otto skill install                 add the /otto and /otto-recall skills to Claude Code
   otto resume                        reopen Claude for the running meeting
+  otto session [--folder NAME_OR_PATH]
+                                     start a Claude session about the running meeting, which takes it over, or for
+                                     follow-up work on the last one if none is running
   otto stop [--timeout SECONDS]      stop capture, wait for the summary
   otto stop --no-wait                stop capture; the Claude session writes the summary
   otto status
@@ -774,20 +777,28 @@ def check_can_start():
 
 
 def cmd_open(args):
-    check_can_start()
+    """Runs `otto start` in a new terminal tab, or `otto session` about the current meeting."""
+    if args.session:
+        check_app()
+        exports, verb = {"MEET_DIR": str(current())}, "session"
+    else:
+        check_can_start()
+        exports, verb = {}, "start"
+    if os.environ.get("MEET_ROOT"):
+        exports["MEET_ROOT"] = str(root())
     config = load_config()
     path, name = chosen_folder(args, config)
     if path:
         saved = args.folder.lower() in [f["name"].lower() for f in config["folders"]]
-        before, command = "", ["start", "--folder", name if saved else str(path)]
+        before, command = "", [verb, "--folder", name if saved else str(path)]
     else:
         # Away from any repo the terminal may open in, which `otto start` would take as the folder.
-        before, command = "cd\n", ["start"]
+        before, command = "cd\n", [verb]
         path, name = Path.home(), "Meeting"
     # The terminal gets a script, because that is the one thing every terminal can open without extra permissions.
     fd, script = tempfile.mkstemp(prefix="otto-", suffix=".command")
     with os.fdopen(fd, "w") as f:
-        export = f"export MEET_ROOT={shlex.quote(str(root()))}\n" if os.environ.get("MEET_ROOT") else ""
+        export = "".join(f"export {name}={shlex.quote(value)}\n" for name, value in exports.items())
         f.write(f'#!/bin/sh\nrm -f "$0"\n{export}{before}exec {shlex.join([str(HERE / "otto"), *command])}\n')
     os.chmod(script, 0o700)
     values = {"{script}": script, "{folder}": str(path), "{name}": name}
@@ -1754,6 +1765,43 @@ def cmd_resume(args):
     run_claude(folder, load_config(), json.loads((folder / "meeting.json").read_text()), resume=joined)
 
 
+def cmd_session(args):
+    """Starts Claude about a meeting, in the chosen folder. While the meeting is recorded, it becomes the meeting's session,
+    as with /otto. Afterward it is an ordinary one, for follow-up work."""
+    folder = current()
+    config = load_config()
+    path, _ = chosen_folder(args, config)
+    meeting = json.loads((folder / "meeting.json").read_text())
+    if not capture_running(folder):
+        follow_up(folder, config, path)
+        return
+    if not (folder / ".responder").exists():
+        skip_unheard(folder)
+    # They belong to the session the meeting had before.
+    for key in ("session", "folderSession", "codeDir"):
+        meeting.pop(key, None)
+    if path:
+        meeting["codeDir"] = str(path)
+    write_atomic(folder / "meeting.json", json.dumps(meeting, indent=2) + "\n")
+    run_claude(folder, config, meeting)
+
+
+def follow_up(folder, config, path):
+    """With the user's own model and permissions. The meeting stays as it is, also if its summary is still being written."""
+    values = {"user": config["userName"], "folder": str(folder), "meeting": folder.name}
+    text = re.sub(r"\{(user|folder|meeting)\}", lambda m: values[m[1]], (HERE / "followup.md").read_text())
+    command = ["claude", "--name", folder.name, "--append-system-prompt", text]
+    if path:
+        command += ["--add-dir", str(folder)]
+    env = dict(os.environ, PATH=f"{HERE}:{os.environ['PATH']}")
+    for name in ("MEET_DIR", "OTTO_SESSION"):  # with them /otto would take it for this meeting's session
+        env.pop(name, None)
+    try:
+        subprocess.run(command, cwd=path or folder, env=env)
+    except FileNotFoundError:
+        die("claude is not installed or not on PATH")
+
+
 def cmd_stop(args):
     folder = current()
     summary = folder / "summary.md"
@@ -1813,7 +1861,10 @@ def main():
     p.add_argument("purpose", nargs="?")
     p.add_argument("--model")
     p.add_argument("--folder")
-    sub.add_parser("open").add_argument("--folder")
+    p = sub.add_parser("open")
+    p.add_argument("--folder")
+    p.add_argument("--session", action="store_true", help=argparse.SUPPRESS)
+    sub.add_parser("session").add_argument("--folder")
     p = sub.add_parser("record", help=argparse.SUPPRESS)
     p.add_argument("purpose", nargs="?")
     p.add_argument("--name", default="call", help="what to call the meeting without a purpose")

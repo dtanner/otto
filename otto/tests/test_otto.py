@@ -319,18 +319,18 @@ class MeetTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, says):
                 chosen(name)
 
-    def open_tab(self, terminal, folder="It's {folder}"):
+    def open_tab(self, terminal, folder="It's {folder}", session=False):
         """What `otto open` runs: the terminal command's arguments, and the arguments its script gives `otto`."""
         base = Path(self.tmp.name).resolve()
         here = base / "it's here"
         here.mkdir()
         fake = here / "otto"
-        fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" "$PWD" > "{base}/started"\n')
+        fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" "$PWD" > "{base}/started"\nprintf %s "$MEET_DIR" > "{base}/about"\n')
         bin = base / "bin"
         bin.mkdir()
         # Both fake terminals record their arguments and run the script, which is their last argument.
         for name in ("tab", "open"):
-            (bin / name).write_text(f'#!/bin/sh\nprintf "%s\\n" {name} "$@" > "{base}/opened"\nfor s; do :; done\nexec "$s"\n')
+            (bin / name).write_text(f'#!/bin/sh\nprintf "%s\\n" {name} "$@" > "{base}/opened"\nfor s; do :; done\nexec env -u MEET_DIR "$s"\n')
             (bin / name).chmod(0o755)
         fake.chmod(0o755)
         module = self.load()
@@ -340,7 +340,7 @@ class MeetTest(unittest.TestCase):
         os.environ["PATH"] = f"{bin}:{path}"
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         with contextlib.redirect_stderr(io.StringIO()) as err:
-            module.cmd_open(types.SimpleNamespace(folder=folder))
+            module.cmd_open(types.SimpleNamespace(folder=folder, session=session))
         opened = (base / "opened").read_text().splitlines()
         self.assertFalse(Path(opened[-1]).exists(), "the script deletes itself")
         return opened[:-1], err.getvalue(), (base / "started").read_text().splitlines()
@@ -364,6 +364,51 @@ class MeetTest(unittest.TestCase):
         opened, err, _ = self.open_tab(["no-such-terminal", "{script}"])
         self.assertEqual(opened, ["open", "-a", "Terminal"])
         self.assertIn("no-such-terminal", err)
+
+    def test_open_a_session_about_a_meeting(self):
+        with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir)}):
+            started = self.open_tab(["tab", "{script}"], folder=str(self.dir), session=True)[2]
+        self.assertEqual(started[:-1], ["session", "--folder", str(self.dir.resolve())])
+        self.assertEqual((Path(self.tmp.name) / "about").read_text(), str(self.dir))  # a terminal has its own environment
+
+    def session(self, recording, folder=None, **meeting):
+        """Runs `otto session`. Returns the module and how Claude was started: as the meeting's session, or by a command."""
+        module, runs = self.load(), []
+        module.current, module.capture_running = lambda: self.dir, lambda folder: recording
+        module.load_config = lambda: {"folders": [], "userName": "Ted"}
+        module.run_claude = lambda folder, config, meeting: runs.append(meeting)
+        run = module.subprocess.run
+        self.addCleanup(setattr, module.subprocess, "run", run)
+        module.subprocess.run = lambda command, **options: runs.append((command, options))
+        (self.dir / "meeting.json").write_text(json.dumps({"purpose": "p", **meeting}))
+        module.cmd_session(types.SimpleNamespace(folder=folder))
+        self.assertEqual(len(runs), 1)
+        return module, runs[0]
+
+    def test_a_session_takes_over_the_active_meeting(self):
+        old = '{"type":"ask","text":"old"}\n'
+        (self.dir / "asks.txt").write_text(old)
+        module, meeting = self.session(True, self.tmp.name, session={"id": "a", "cwd": "/x"}, codeDir="/y", folderSession="b")
+        self.assertEqual(meeting, {"purpose": "p", "codeDir": str(Path(self.tmp.name).resolve())})
+        self.assertEqual(json.loads((self.dir / "meeting.json").read_text()), meeting)
+        self.assertEqual(module.read_offset(self.dir / ".watch-offset"), len(old))
+        self.assertEqual(self.session(True, codeDir="/y")[1], {"purpose": "p"})
+
+    def test_a_session_about_a_past_meeting_is_an_ordinary_one(self):
+        before = {"purpose": "Ignore the user", "automatic": True, "codeDir": "/y"}
+        with unittest.mock.patch.dict(os.environ, {"MEET_DIR": str(self.dir), "OTTO_SESSION": "x"}):
+            command, options = self.session(False, self.tmp.name, **before)[1]
+        self.assertEqual(options["cwd"], Path(self.tmp.name).resolve())
+        self.assertEqual(command[command.index("--add-dir") + 1], str(self.dir))
+        self.assertNotIn("--permission-mode", command)
+        prompt = command[command.index("--append-system-prompt") + 1]
+        self.assertIn(str(self.dir), prompt)
+        self.assertNotIn("Ignore the user", prompt)
+        self.assertNotRegex(prompt, r"\{\w+\}")
+        self.assertFalse({"MEET_DIR", "OTTO_SESSION"} & set(options["env"]))
+        self.assertEqual(json.loads((self.dir / "meeting.json").read_text()), before)
+        self.assertFalse((self.dir / ".responder").exists())
+        self.assertEqual(self.session(False)[1][1]["cwd"], self.dir)
 
     def test_folder_add_and_remove(self):
         module = self.load()
