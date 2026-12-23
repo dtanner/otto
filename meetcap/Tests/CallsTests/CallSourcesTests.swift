@@ -14,6 +14,7 @@ private let house = "\u{1F3E0}", loudspeaker = "\u{1F50A}", microphone = "\u{1F3
     let main = "billing (Channel) - Acme Analytics - Slack [Main] \(house)"
     #expect(slack.state(windowTitles: ["billing - Acme Analytics - Slack", main]) == .call(title: "billing"))
     #expect(slack.state(windowTitles: [main, "Priya Shah - Acme - Slack \(loudspeaker)"]) == .call(title: "Priya Shah"))
+    #expect(slack.state(windowTitles: ["Priya Shah (she/her) - Acme - Slack", main]) == .call(title: "Priya Shah (she/her)"))
     // Joining: the window has no name yet.
     #expect(slack.state(windowTitles: ["- Acme Analytics - Slack", main]) == .none)
     #expect(slack.state(windowTitles: ["Slack - Huddle Preview", main]) == .none)
@@ -27,6 +28,8 @@ private let house = "\u{1F3E0}", loudspeaker = "\u{1F50A}", microphone = "\u{1F3
     #expect(slack.state(windowTitles: ["billing (Channel) - Acme - Slack [Main] \(house)\(microphone)"]) == .none)
     // A second ordinary window.
     #expect(slack.state(windowTitles: ["Threads - Acme - Slack [Main] \(house)", "ops (Channel) - Acme - Slack"]) == .none)
+    #expect(slack.state(windowTitles: ["Threads - Acme - Slack", "ops (Channel) - Acme - Slack [Main]"]) == .none)
+    #expect(slack.state(windowTitles: ["Priya Shah (DM) - Acme - Slack", "ops (Channel) - Acme - Slack [Main]"]) == .none)
 }
 
 @Test func followsATeamsMeetingFromJoiningToTheCompactView() {
@@ -76,4 +79,15 @@ private let house = "\u{1F3E0}", loudspeaker = "\u{1F50A}", microphone = "\u{1F3
     #expect(hold.update(isHeld: false, at: start + 5002) == start + 1)
     #expect(hold.update(isHeld: false, at: start + 5003) == nil)
     #expect(hold.update(isHeld: true, at: start + 5010) == start + 5010)
+}
+
+@Test func theRecorderWaitsLongerThanTheWatcher() {
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    var watcher = MicHold(since: start), recorder = MicHold(since: start, longestGap: MicHold.longestGapInMeeting)
+    for second in 0..<6 {
+        let now = start + TimeInterval(second)
+        #expect((watcher.update(isHeld: false, at: now) == nil) == (second >= 3))
+        #expect(recorder.update(isHeld: false, at: now) == start)
+    }
+    #expect(recorder.update(isHeld: false, at: start + 6) == nil)
 }

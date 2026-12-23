@@ -150,7 +150,8 @@ Turn on **Record Calls Automatically** in the menu bar, and a meeting starts whe
 - A meeting that is already recording when a call starts is left alone, and doesn't end with the call
 - Calls that overlap are one meeting, which ends with the last of them
 - If you end the meeting during a call, the rest of the call is not recorded
-- If nothing was said, the meeting is deleted, unless a Claude session joined it
+- If nothing was said, the meeting is deleted, unless a Claude session joined it or Otto may have been unable to hear the call, which a notification then says
+- If the recording breaks off, a notification says so, and the rest of the call is not recorded
 - There are no reminders to end it. Quitting the menu bar app or turning the setting off during a call doesn't stop the recording; it still ends with the call
 
 A call is found by its window: the huddle window in Slack, the meeting window in Teams (in English). If a call app uses the mic for 30 seconds without one, a notification says that nothing is being recorded, and you can start a meeting yourself. Only the apps in [`callApps`](#settings) are watched.

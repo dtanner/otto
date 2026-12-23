@@ -8,7 +8,7 @@ import Foundation
 /// Returns once no call app has used the mic for a few seconds. The meeting began because of a call, so one that ended
 /// while the speech models loaded counts too.
 func callToEnd(apps: [String]) async {
-    var hold = MicHold(since: Date())
+    var hold = MicHold(since: Date(), longestGap: MicHold.longestGapInMeeting)
     while !Task.isCancelled {
         let isHeld = await Task.detached { !appsHoldingMic(apps).isEmpty }.value
         if hold.update(isHeld: isHeld, at: Date()) == nil { return }

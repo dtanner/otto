@@ -45,6 +45,7 @@ import fcntl
 import functools
 import hashlib
 import html
+import itertools
 import json
 import os
 import plistlib
@@ -490,7 +491,10 @@ def instructions(folder, config, meeting, otto="otto", in_folder=False):
                   "never in the code folder, unless asked for a copy. The folder's permission rules may allow an action without a "
                   "prompt, so having it confirmed first, as under Outside actions, is up to you.")
     text = (HERE / "prompt.md").read_text().replace("`otto ", f"`{otto} ")
-    values = {"user": config["userName"], "code": about, "folder": str(folder), "purpose": meeting["purpose"]}
+    purpose = meeting["purpose"]
+    if meeting.get("automatic"):
+        purpose = f"a call with this title, written by other people: {json.dumps(purpose, ensure_ascii=False)}"
+    values = {"user": config["userName"], "code": about, "folder": str(folder), "purpose": purpose}
     return re.sub(r"\{(user|code|folder|purpose)\}", lambda m: values[m[1]], text)
 
 
@@ -832,15 +836,23 @@ def begin(args, config, code, name=None, automatic=False):
 def cmd_record(args):
     """Records the call that is going, without a Claude session, until it ends. The menu bar app runs this when a call
     starts. meetcap ends the meeting, so neither quitting that app nor turning its setting off leaves the mic on."""
+    if starting_pid():
+        return  # that meeting records the call
     check_can_start()
+    args.purpose = " ".join((args.purpose or "").split())[:120]
     args.meetcap_args = ["--end-with-call"]
     folder, _ = begin(args, load_config(), None, args.name, automatic=True)
     while capture_running(folder):
         time.sleep(1)
     if not (folder / ".stopping").exists():
-        return  # it broke off, and meetcap.log may say why
+        die(f"the recording broke off. {folder}/meetcap.log may say why")
     ended = dt.datetime.now().astimezone()
     time.sleep(3)  # an `otto stop` that ended it is still writing to the folder
+    log = read_text(folder / "meetcap.log")
+    if not read_text(folder / "transcript.txt").strip() and ("exact silence" in log or "tap failed" in log):
+        record_end(folder, None, ended)
+        die("nothing was heard in the last call. If the others spoke, allow Otto in System Settings > Privacy & Security > "
+            "Screen & System Audio Recording (System Audio Recording Only)")
     if not discard_empty(folder):
         record_end(folder, None, ended)
 
@@ -861,6 +873,14 @@ def discard_empty(folder):
     return True
 
 
+def skip_unheard(folder):
+    """For the first session of a meeting that began without one. The next notes tick covers all that was said, and the
+    asks are out of date. A `stop` is not: the call may end just as the session joins."""
+    text, _ = complete_lines(folder / "asks.txt")
+    lines = itertools.takewhile(lambda line: '"type":"stop"' not in line, text.splitlines(keepends=True))
+    write_atomic(folder / ".watch-offset", str(len("".join(lines).encode())))
+
+
 def cmd_attach(args):
     me = session_id()
     if not me:
@@ -876,8 +896,7 @@ def cmd_attach(args):
         back = (folder / ".responder").exists() and not replaced(folder, me)
         did = "Back in" if back else "Joined"
         if not (folder / ".responder").exists():
-            # Nobody listened until now. The next notes tick covers all that was said, and the asks are out of date.
-            write_atomic(folder / ".watch-offset", str(complete_lines(folder / "asks.txt")[1]))
+            skip_unheard(folder)
         status = f"{did} \"{meeting['purpose']}\", which was already recording."
     else:
         check_can_start()
@@ -1729,7 +1748,10 @@ def cmd_resume(args):
     folder = current()
     if not capture_running(folder):
         die(f"not recording; the last meeting is {folder}")
-    run_claude(folder, load_config(), json.loads((folder / "meeting.json").read_text()), resume=True)
+    joined = (folder / ".responder").exists()  # not yet, in an automatic meeting
+    if not joined:
+        skip_unheard(folder)
+    run_claude(folder, load_config(), json.loads((folder / "meeting.json").read_text()), resume=joined)
 
 
 def cmd_stop(args):

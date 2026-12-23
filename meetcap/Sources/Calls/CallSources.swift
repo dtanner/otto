@@ -22,10 +22,16 @@ package protocol CallSource: Sendable {
 
 /// Slack (4.53) names its windows "<view> - <workspace> - Slack". The huddle window is "billing - Acme - Slack". While it
 /// is open the main window ends in "[Main]", and says "billing (Channel)" or "Priya Shah (DM)" where the huddle doesn't.
-/// The main window can also show "Threads - Acme - Slack", so the huddle window counts only next to a "[Main]" one.
+/// The main window can also show "Threads - Acme - Slack", so the huddle window counts only next to a "[Main]" one, and
+/// never by the name of such a view, which a second ordinary window can show.
 package struct SlackCalls: CallSource {
     package let bundleID = "com.tinyspeck.slackmacgap"
     package let callName = "slack-huddle"
+    /// In English. Channels have no capitals, so only a person could have such a name.
+    private static let views: Set = [
+        "Activity", "All unreads", "Apps", "Automations", "Canvases", "Channels", "Directories", "DMs", "Drafts & sent",
+        "Files", "Home", "Huddles", "Later", "Lists", "People", "Search", "Threads", "Unreads"
+    ]
 
     package init() {}
 
@@ -33,8 +39,10 @@ package struct SlackCalls: CallSource {
         guard windowTitles.contains(where: { $0.contains(" - Slack [Main]") }) else { return .none }
         for title in windowTitles where !title.contains("[Main]") {
             // Signs such as a loudspeaker can follow the name of the app.
-            if let match = title.wholeMatch(of: /(.+) - .+ - Slack\W*/), !match.1.hasSuffix(")") {
-                return .call(title: String(match.1))
+            guard let match = title.wholeMatch(of: /(.+) - .+ - Slack\W*/) else { continue }
+            let name = String(match.1)
+            if !name.hasSuffix(" (Channel)"), !name.hasSuffix(" (DM)"), !Self.views.contains(name) {
+                return .call(title: name)
             }
         }
         return .none
@@ -143,11 +151,17 @@ package func titlesOfWindows(of bundleID: String) -> [String] {
 /// for about a second while it joins, so only a longer gap counts as the end.
 package struct MicHold {
     package static let longestGap: TimeInterval = 3
+    /// For the recorder. Longer than the menu bar app's, so that one is always ready to record again if a call goes on
+    /// after the meeting ended.
+    package static let longestGapInMeeting: TimeInterval = 6
 
     package private(set) var since: Date?
     private var gapSince: Date?
+    private let longestGap: TimeInterval
 
-    package init(since: Date? = nil) { self.since = since }
+    package init(since: Date? = nil, longestGap: TimeInterval = MicHold.longestGap) {
+        (self.since, self.longestGap) = (since, longestGap)
+    }
 
     /// Call about once a second. Returns `since`, which is nil once the gap is too long. The gap starts with the first
     /// reading that finds no app, so the time a Mac slept doesn't count as one.
@@ -159,7 +173,7 @@ package struct MicHold {
         } else if since != nil {
             let gap = gapSince ?? now
             gapSince = gap
-            if now.timeIntervalSince(gap) >= Self.longestGap { (since, gapSince) = (nil, nil) }
+            if now.timeIntervalSince(gap) >= longestGap { (since, gapSince) = (nil, nil) }
         }
         return since
     }

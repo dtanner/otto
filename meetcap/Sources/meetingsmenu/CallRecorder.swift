@@ -11,7 +11,7 @@ final class CallRecorder {
     /// Test meetings have a setting of their own, or a local build would record the same call as the installed app.
     private static let key = "recordCalls" + (ProcessInfo.processInfo.environment["MEET_ROOT"] ?? "")
     private var watch: Task<Void, Never>?
-    /// Why the last call was not recorded.
+    /// Why the last call was not recorded, or not to its end.
     private var problem: String?
 
     var isOn: Bool { UserDefaults.standard.bool(forKey: Self.key) }
@@ -38,7 +38,8 @@ final class CallRecorder {
     func start() {
         guard isOn, watch == nil else { return }
         watch = Task { [weak self] in
-            let watcher = CallWatcher(apps: StartMeeting.callApps())
+            var apps = StartMeeting.callApps()
+            var watcher = CallWatcher(apps: apps)
             var rules = CallRules()
             while !Task.isCancelled {
                 let reading = await watcher.read()
@@ -47,6 +48,10 @@ final class CallRecorder {
                 case .record(let call): self.record(call)
                 case .notRecognized(let apps): self.report(Self.unrecognized(apps))
                 case nil: break
+                }
+                // meetcap reads the config file for each meeting, so this follows it too, between calls.
+                if reading.apps.isEmpty, case let current = StartMeeting.callApps(), current != apps {
+                    (apps, watcher) = (current, CallWatcher(apps: current))
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -65,7 +70,7 @@ final class CallRecorder {
         StartMeeting.run(["record", "--name=\(call.name)", "--", call.title]) { [weak self] problem in
             // The user may have started a meeting at the same moment.
             guard let problem, StartMeeting.recording() == nil else { return }
-            self?.report("The call is not being recorded: \(problem)")
+            self?.report(problem)
         }
     }
 
