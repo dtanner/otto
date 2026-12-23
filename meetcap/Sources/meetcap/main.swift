@@ -19,7 +19,7 @@ let usage = """
     "[HH:MM:SS] <speaker>: text" line per utterance to the --out file. --input plays a file at real-time
     pace through one pipeline labeled --speaker instead. With both sources, WebRTC's echo canceller removes the
     call playing on speakers from the mic, unless --no-echo-cancel. As a backstop, a mic line whose words mostly match call speech from the same moment is dropped, unless --keep-bleed.
-    Call audio is diarized (Sortformer) into "Speaker 1".."Speaker 4" lines, labeled --call-speaker when no speaker
+    Call audio is diarized (Nemotron 3) into "Speaker 1".."Speaker 8" lines, labeled --call-speaker when no speaker
     is found; --no-diarize keeps one --call-speaker label. --diarize does the same for an --input file. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
 
@@ -166,9 +166,22 @@ func listen(
             pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
         }
         if sources.contains("call") {
-            let diarizer = diarize != false ? try await CallDiarizer(progressHandler: setup.handler) : nil
+            var diarizer: CallDiarizer?
+            if diarize != false {
+                do {
+                    // A transcript without speakers is better than none, for example on a slow network after an update.
+                    // `meetcap-app.sh start` stops a capture that shows no progress for 2 minutes.
+                    diarizer = try await waiting(atMost: .seconds(90)) { try await CallDiarizer(progressHandler: setup.handler) }
+                    if diarizer == nil {
+                        report("[speakers: not told apart in this meeting; the model is still being downloaded]")
+                    }
+                } catch {
+                    report("[speakers: not told apart in this meeting; the model is not available: \(error)]")
+                }
+            }
             var namer: SpeakerNamer?
-            if diarizer != nil, names, callApps.contains(slackBundleID) {
+            // Also without a diarizer: it notes who is on the call.
+            if diarize != false, names, callApps.contains(slackBundleID) {
                 let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
                 namer = SpeakerNamer(file: file)
             }

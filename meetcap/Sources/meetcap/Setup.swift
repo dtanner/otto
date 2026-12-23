@@ -81,3 +81,18 @@ final class SetupProgress: Sendable {
         return total
     }
 }
+
+/// The result of `work`, or nil when it takes longer than `limit`. The work itself goes on.
+func waiting<T: Sendable>(
+    atMost limit: Duration, for work: @escaping @Sendable () async throws -> T
+) async throws -> T? {
+    let (results, feed) = AsyncStream.makeStream(of: Result<T, any Error>?.self)
+    Task { feed.yield(await Task { try await work() }.result) }
+    let timer = Task {
+        try await Task.sleep(for: limit)
+        feed.yield(nil)
+    }
+    defer { timer.cancel() }
+    for await result in results { return try result?.get() }
+    return nil
+}

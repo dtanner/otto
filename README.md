@@ -28,7 +28,7 @@ Do this once, before a real meeting:
 
 1. Open Otto from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent meetings](#the-meeting-window).
 2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit. If you set [`meetingsDir`](#settings), trust that folder instead.
-3. Run `otto start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got. Ctrl-C stops the download, and the next start fetches what is missing.
+3. Run `otto start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got. Ctrl-C stops the download, and the next start fetches the models that are missing.
 4. Say a few words, then type "end the meeting" to Claude. Your words should be in `transcript.txt` and a `summary.md` in the new folder under `~/Meetings`.
 5. Optional: run `otto skill install` to add [`/otto`](#from-a-claude-session-you-already-have) and [`/otto-recall`](#past-meetings) to Claude Code.
 
@@ -160,7 +160,7 @@ A call is found by its window: the huddle window in Slack, the meeting window in
 
 Every meeting has a window. It opens when a recording starts, without taking the keyboard from the app you are in. To keep it closed, set [`showMeetingWindow`](#settings) to `false`. **Active Meeting** in the menu bar opens it at any time. While a meeting window is open, Otto is also in the Dock and in Cmd-Tab.
 
-While recording, it shows how long the meeting has been going, the transcript as it is written, the notes once there are any, and **End Meeting**. Closing it doesn't affect the recording. Click a speaker's name, such as "Speaker 2", to say who it is.
+While recording, it shows how long the meeting has been going, the transcript as it is written, the notes once there are any, and **End Meeting**. Closing it doesn't affect the recording. Click a speaker's name, such as "Speaker 2", to say who it is. People sharing a room show up in the call as one participant, so their lines keep the numbers, as in "Conf Room (Speaker 2)", until you name them.
 
 Afterward it shows when the meeting began and ended, with the summary, the transcript and the notes on tabs. If the meeting has no summary, **Summarize** has Claude write one from the transcript, as `otto finish` does. After a meeting with a Claude session it appears once that session has had 3 minutes to write its own. It finds `claude` in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`; if yours is elsewhere, run `otto finish` in a terminal.
 
@@ -241,7 +241,8 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **None of your own lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
 - **Your lines repeat what others said.** Echo cancellation is not working with this mic and speakers. From a checkout, `just echo-check` measures it; please open an issue with its output
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
-- **Two people share a number.** Diarization holds at most 4 speakers on the call
+- **All call lines say `Call:`.** The model that tells speakers apart (190 MB) was not there in time; `meetcap.log` says why. After 90 seconds the meeting is recorded without it while the download goes on. Later meetings have speakers once a download has finished; one that is cut off by the end of a meeting starts over. If the log says that the model does not load, delete `~/Library/Application Support/FluidAudio/Models/nemotron-3-diarization` to download it again
+- **Two people share a number.** Diarization holds at most 8 speakers on the call, and can take two similar voices for one
 - **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **A call was not recorded automatically.** The line under **Record Calls Automatically** in the menu says why, if Otto noticed the call. `meetcap calls --watch 60` during a call shows what it sees; your terminal needs the Accessibility permission for that
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
@@ -256,7 +257,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 `meetcap listen` transcribes two streams into one `transcript.txt`:
 
 - Lines with your `userName` from the microphone
-- `Speaker 1:`, `Speaker 2:`, … lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+) and split by speaker with on-device diarization (Sortformer, up to 4 speakers). No virtual audio device and no change to the output device are needed. `--no-diarize` labels all call lines `Call:` instead
+- `Speaker 1:`, `Speaker 2:`, … lines from Teams and Slack, captured with a Core Audio process tap (macOS 14.4+) and split by speaker with on-device diarization (Nemotron 3, up to 8 speakers). No virtual audio device and no change to the output device are needed. `--no-diarize` labels all call lines `Call:` instead
 
 The first run asks to allow Otto under System Settings > Privacy & Security > Screen & System Audio Recording (System Audio Recording Only). Without it the tap hears silence, and meetcap logs a warning when a tapped app is playing but nothing comes through.
 

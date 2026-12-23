@@ -179,9 +179,9 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
         guard !lines.lines.isEmpty else {
             return showNotice(recording ? "Listening. What is said shows up here." : "Nothing was said.")
         }
-        content = lines.text(names: speakers.names)
+        content = lines.text(names: speakers.shownNames)
         reveal(transcript)
-        transcript.show(lines, names: speakers.names, follow: recording)
+        transcript.show(lines, names: speakers.shownNames, follow: recording)
     }
 
     private func showMarkdown(_ file: URL) {

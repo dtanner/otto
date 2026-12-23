@@ -1,19 +1,21 @@
 import FluidAudio
 import Foundation
 
-/// Streaming Sortformer diarization of the call stream: who spoke when, as 4 speaker slots at 80 ms frames.
+/// Streaming Nemotron 3 diarization of the call stream: who spoke when, as 8 speaker slots at 10 ms frames.
 ///
 /// It is fed every sample the call pipeline sees, in the same order, so a sample index means the same moment in
-/// both. The call listener asks it which slot spoke during each word of a finished utterance. Sortformer
+/// both. The call listener asks it which slot spoke during each word of a finished utterance. The model
 /// finalizes a frame about 1 s after it is heard, which is shorter than the end-of-utterance wait, so the answer
 /// is usually ready when asked.
 actor CallDiarizer {
-    static let frameSamples = 1280  // 80 ms at 16 kHz
+    static let frameSamples = 160  // 10 ms at 16 kHz
     /// A slot counts as speaking in a frame at or above this probability.
     static let activeThreshold: Float = 0.5
 
-    private let diarizer: SortformerDiarizer
+    private let diarizer: Nemotron3Diarizer
     private let numSpeakers: Int
+    private let chunkFrames: Int
+    private var failedChunks = 0
     /// Finalized per-frame probabilities, `numSpeakers` per frame, from frame 0 of the stream.
     private var predictions: [Float] = []
     private var samplesIn = 0
@@ -21,7 +23,7 @@ actor CallDiarizer {
     private let feed: AsyncStream<[Float]>.Continuation
     private var feedTask: Task<Void, Never>?
 
-    /// `Speaker N` numbers by order of first appearance in the transcript, since Sortformer's slot order is not.
+    /// `Speaker N` numbers by order of first appearance in the transcript, which can differ from the slot order.
     private var numbers: [Int: Int] = [:]
 
     var framesFinalized: Int { predictions.count / numSpeakers }
@@ -33,13 +35,11 @@ actor CallDiarizer {
         return number
     }
 
-    init(config: SortformerConfig = .balancedV2_1, progressHandler: ProgressHandler? = nil) async throws {
-        let models = try await SortformerModels.loadFromHuggingFace(config: config, progressHandler: progressHandler)
-        let timeline = DiarizerTimelineConfig(
-            numSpeakers: config.numSpeakers, frameDurationSeconds: config.frameDurationSeconds, storeSegments: false)
-        diarizer = SortformerDiarizer(config: config, timelineConfig: timeline)
-        diarizer.initialize(models: models)
+    init(config: Nemotron3Config = .fast, progressHandler: ProgressHandler? = nil) async throws {
+        let models = try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
+        diarizer = Nemotron3Diarizer(config: config, models: models)
         numSpeakers = config.numSpeakers
+        chunkFrames = config.chunkLen * config.subsamplingFactor
         let (stream, continuation) = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .unbounded)
         feed = continuation
         feedTask = Task { [weak self] in
@@ -75,21 +75,20 @@ actor CallDiarizer {
     private func process(_ samples: [Float]) {
         samplesIn += samples.count
         do {
-            if let update = try diarizer.process(samples: gain.apply(samples)) {
-                append(update.chunkResult)
-            }
+            diarizer.appendAudio(gain.apply(samples))
+            for chunk in try diarizer.processBufferedAudio() { predictions += chunk.probabilities }
         } catch {
             report("diarization failed: \(error)")
+            // The failed chunk is lost, and so are chunks that worked in the same call.
+            failedChunks += 1
+            fillWithSilence(to: diarizer.streamedFrameCount + failedChunks * chunkFrames)
         }
         resumeWaiters()
     }
 
-    private func append(_ chunk: DiarizerChunkResult) {
-        // Chunks arrive in order; startFrame is a check against a gap.
-        if chunk.startFrame != framesFinalized {
-            report("  (diarization: chunk at frame \(chunk.startFrame), expected \(framesFinalized))")
-        }
-        predictions.append(contentsOf: chunk.finalizedPredictions)
+    /// Stands in for frames that were lost, so later ones keep their time.
+    private func fillWithSilence(to frame: Int) {
+        predictions += [Float](repeating: 0, count: max(0, frame - framesFinalized) * numSpeakers)
     }
 
     /// Waits until frames up to `sample` are final, or `timeout` passes (then the frames that exist are used).
@@ -137,9 +136,10 @@ actor CallDiarizer {
         feed.finish()
         await feedTask?.value
         do {
-            if let update = try diarizer.finalizeSession() { append(update.chunkResult) }
+            for chunk in try diarizer.finishStream() { predictions += chunk.probabilities }
         } catch {
             report("diarization finalize failed: \(error)")
+            fillWithSilence(to: samplesIn / Self.frameSamples + 1)
         }
         resumeWaiters()
     }
@@ -148,7 +148,7 @@ actor CallDiarizer {
 /// Slow automatic gain toward a fixed speech level.
 ///
 /// The process tap delivers call audio after the system volume, so its level follows the volume setting: at a
-/// moderate volume it peaked at 0.09 where the same file peaks at 0.89. At that level Sortformer put a new speaker's
+/// moderate volume it peaked at 0.09 where the same file peaks at 0.89. At that level a streaming diarizer put a new speaker's
 /// first turn into another speaker's slot; normalized, it did not. ASR and VAD were unaffected, so only the
 /// diarizer's input is scaled.
 struct LevelGain {
@@ -177,12 +177,19 @@ struct LevelGain {
     }
 }
 
+extension WordTiming {
+    /// About when the word is over. `endTime` stretches across any silence after it (to the next token), so it is
+    /// limited to the time a word of this length takes.
+    var heardEnd: TimeInterval { min(endTime, startTime + max(0.4, 0.08 * Double(word.count))) }
+}
+
 /// One stretch of an utterance attributed to one speaker slot (nil: no slot was active).
 struct SpeakerRun {
     var slot: Int?
     var words: [WordTiming]
     var start: TimeInterval { words.first?.startTime ?? 0 }
     var end: TimeInterval { words.last?.endTime ?? 0 }
+    var heardEnd: TimeInterval { words.last?.heardEnd ?? 0 }
     var text: String { words.map(\.word).joined(separator: " ") }
 }
 
@@ -215,8 +222,8 @@ func speakerRuns(
         let target: Int
         switch (left, right) {
         case let (l?, r?):
-            let leftGap = runs[index].start - runs[l].end
-            let rightGap = runs[r].start - runs[index].end
+            let leftGap = runs[index].start - runs[l].heardEnd
+            let rightGap = runs[r].start - runs[index].heardEnd
             if abs(leftGap - rightGap) > 0.25 {
                 target = leftGap < rightGap ? l : r
             } else {

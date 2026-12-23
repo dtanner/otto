@@ -53,6 +53,19 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     #expect(["Speaker 2", "Ted", "Call"].map(Transcript.canRename) == [true, false, false])
 }
 
+@Test func numbersSpeakersSharingANameFromTheCallWindow() {
+    func shown(_ speakers: String) -> [String: String] { Speakers(Data(#"{"speakers": {\#(speakers)}}"#.utf8)).shownNames }
+    let room = #""Speaker 1": {"name": "Conf Room", "source": "auto"}, "Speaker 2": {"name": "Conf Room", "source": "auto"}"#
+    #expect(shown(room + #", "Speaker 3": {"name": "Dan", "source": "auto"}"#)
+        == ["Speaker 1": "Conf Room (Speaker 1)", "Speaker 2": "Conf Room (Speaker 2)", "Speaker 3": "Dan"])
+    // Named by hand twice: one person whose voice was taken for two.
+    #expect(shown(#""Speaker 1": {"name": "Priya", "source": "manual"}, "Speaker 2": {"name": "Priya", "source": "manual"}"#)
+        == ["Speaker 1": "Priya", "Speaker 2": "Priya"])
+    #expect(shown(room.replacingOccurrences(of: #""Speaker 2": {"name": "Conf Room", "source": "auto"}"#,
+                                            with: #""Speaker 2": {"name": "Priya", "source": "manual"}"#))
+        == ["Speaker 1": "Conf Room", "Speaker 2": "Priya"])
+}
+
 @Test func pagesDependOnWhatTheMeetingHas() throws {
     let folder = try Folder()
     #expect(try folder.meeting().pages(recording: true) == [.transcript])
