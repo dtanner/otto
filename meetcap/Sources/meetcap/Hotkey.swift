@@ -96,7 +96,7 @@ final class TriggerRun {
         mute?.whenMuted { time in
             Task {
                 // What is said after a short mute gets its own line, or it would pass for part of the question.
-                await listener.cut(startedBefore: time)
+                await listener.cut(startedBefore: time, at: time)
                 await engine.muted(at: time)
             }
         }

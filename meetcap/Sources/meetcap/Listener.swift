@@ -69,8 +69,8 @@ actor Listener {
     private var utteranceStartSample = 0
     private var lastVoicedArrival = Date()
     private var silentSamples = 0
-    /// End the open utterance at the next chunk if it started before this (the hotkey was pressed mid-speech).
-    private var cutBefore: Date?
+    /// Each ends the open utterance at the first chunk heard from `at` on, if it started before `startedBefore`.
+    private var pendingCuts: [(startedBefore: Date, at: Date)] = []
     var isSpeaking: Bool { utterance != nil }
 
     private(set) var latencies: [Double] = []
@@ -101,13 +101,24 @@ actor Listener {
         while vadPending.count >= VadManager.chunkSize {
             let chunk = Array(vadPending.prefix(VadManager.chunkSize))
             vadPending.removeFirst(VadManager.chunkSize)
+            // The frame arrived with its last sample, and some of it may be left for the next chunk.
+            let start = frame.arrival.addingTimeInterval(-Double(vadPending.count + chunk.count) / Double(sampleRate))
+            try await applyCuts(before: start)
             try await handle(chunk, arrival: frame.arrival)
         }
     }
 
-    /// Ends the open utterance if it started before `time`, so what is said next gets its own line.
-    func cut(startedBefore time: Date) {
-        cutBefore = time
+    /// Ends the open utterance if it started before `time`, so what is said next gets its own line. Audio is handled a
+    /// moment after it was heard; with `at`, what was heard before then still belongs to the utterance.
+    func cut(startedBefore time: Date, at: Date = .distantPast) {
+        pendingCuts.append((time, at))
+    }
+
+    /// Applies the cuts that are due before the chunk that starts at `start`.
+    private func applyCuts(before start: Date) async throws {
+        let due = pendingCuts.filter { $0.at <= start }
+        pendingCuts.removeAll { $0.at <= start }
+        if utterance != nil, due.contains(where: { utteranceStart < $0.startedBefore }) { try await endUtterance(.cut) }
     }
 
     /// Ends any open utterance (Ctrl-C / SIGTERM / end of file).
@@ -130,10 +141,6 @@ actor Listener {
         if voiced, source == .call { await sink.callVoiced(at: arrival) }
         if options.meter { meter(chunk, probability: result.probability) }
 
-        if let time = cutBefore {
-            cutBefore = nil
-            if utterance != nil, utteranceStart < time { try await endUtterance(.cut) }
-        }
         guard utterance != nil else {
             guard voiced else {
                 preroll.append(contentsOf: chunk)
