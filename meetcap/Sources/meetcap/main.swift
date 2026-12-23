@@ -97,18 +97,6 @@ struct Pipeline {
     let stop: (@MainActor () -> Void)?
 }
 
-/// Runs `action` on Ctrl-C and SIGTERM instead of ending the program. Keep the result; cancel its sources to stop.
-@MainActor
-func onSignals(_ action: @escaping @MainActor (Int32) -> Void) -> [DispatchSourceSignal] {
-    [SIGINT, SIGTERM].map { number in
-        signal(number, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { action(number) } }
-        source.resume()
-        return source
-    }
-}
-
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
@@ -122,7 +110,7 @@ func listen(
     let mute = input == nil && sources == ["mic", "call"] && callApps.contains(slackBundleID)
         ? CallMute(.slack, callApps: callApps) : nil
     // Until the meeting runs, a signal ends the program at once, but Slack must be left as it was.
-    let interrupts = onSignals { signal in
+    let interrupts = Interrupts { signal in
         mute?.stop()
         exit(128 + signal)
     }
@@ -264,8 +252,7 @@ func listen(
         if !Task.isCancelled { endMeeting("the call ended") }
     } : nil
     defer { callEnd?.cancel() }
-    interrupts.forEach { $0.cancel() }
-    let signalSources = onSignals { _ in endStreams() }
+    interrupts.action = { _ in endStreams() }
 
     for (pipeline, task) in zip(pipelines, tasks) {
         do {
@@ -289,7 +276,7 @@ func listen(
             await pipeline.listener.speaker, latencies.count, pick(0.5), pick(0.9), latencies.last!
         ))
     }
-    signalSources.forEach { $0.cancel() }
+    interrupts.stop()
 }
 
 func loadConfig(_ args: [String]) throws -> Config {

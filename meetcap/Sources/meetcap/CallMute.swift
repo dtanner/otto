@@ -76,6 +76,8 @@ final class CallMute: Sendable {
     // Accessed only on `queue`.
     private nonisolated(unsafe) var timer: DispatchSourceTimer?
     private nonisolated(unsafe) var found: AXUIElement?
+    /// In this call. Never found means that it has another name, as in another language.
+    private nonisolated(unsafe) var wasFound = false
     private nonisolated(unsafe) var nextSearch = Date.distantPast
     private nonisolated(unsafe) var searchPause = CallMute.shortestPause
     private nonisolated(unsafe) var hold = MicHold()
@@ -87,7 +89,8 @@ final class CallMute: Sendable {
     private static let shortestPause: TimeInterval = 1
     private static let longestPause: TimeInterval = 15
     /// Several searches fit in the time that a mute outlasts an unreadable button.
-    private static let longestPauseWhileMuted: TimeInterval = 3
+    private static let longestPauseOnceFound: TimeInterval = 3
+    /// Per window, so that a slow one does not keep the others from being read.
     private static let longestSearch: TimeInterval = 2
 
     init(_ button: MuteButton, callApps: [String]) {
@@ -146,8 +149,7 @@ final class CallMute: Sendable {
     }
 
     private func poll() {
-        let reading = read()
-        let now = Date()
+        let (reading, now) = read()
         guard state.withLock({ $0.update(reading, at: now) }) else { return }
         if isMuted {
             report("[mic: muted in the call, so not transcribed]")
@@ -157,7 +159,8 @@ final class CallMute: Sendable {
         }
     }
 
-    private func read() -> MuteState.Reading {
+    /// The reading, and when the app was asked: a busy app answers late.
+    private func read() -> (MuteState.Reading, Date) {
         let now = Date()
         if now >= nextCallCheck {
             let holding = appsHoldingMic(callApps)
@@ -167,25 +170,28 @@ final class CallMute: Sendable {
             nextCallCheck = now.addingTimeInterval(1)
         }
         guard inCall else {
-            (found, nextSearch, searchPause) = (nil, now, Self.shortestPause)
-            return .noCall
+            (found, wasFound, nextSearch, searchPause) = (nil, false, now, Self.shortestPause)
+            return (.noCall, now)
         }
         if let found {
-            if let muted = isMuted(found) { return muted ? .muted : .on }
+            let reading = reading(of: found)
+            if reading != .gone { return (reading.state, now) }
             (self.found, nextSearch, searchPause) = (nil, now, Self.shortestPause)  // redrawn
         }
         // A search reads the app's windows in full, so it runs less and less often while it finds nothing.
-        guard now >= nextSearch, AXIsProcessTrusted() else { return .unreadable }
+        guard now >= nextSearch, AXIsProcessTrusted() else { return (.unreadable, now) }
         found = search()
         nextSearch = Date().addingTimeInterval(searchPause)
-        searchPause = min(2 * searchPause, isMuted ? Self.longestPauseWhileMuted : Self.longestPause)
-        return found.flatMap(isMuted).map { $0 ? .muted : .on } ?? .unreadable
+        if found != nil { wasFound = true }
+        searchPause = min(2 * searchPause, wasFound ? Self.longestPauseOnceFound : Self.longestPause)
+        let asked = Date()
+        return (found.map { reading(of: $0).state } ?? .unreadable, asked)
     }
 
     private func search() -> AXUIElement? {
         guard let reader = reader() else { return nil }
-        let end = Date().addingTimeInterval(Self.longestSearch)
         for window in reader.windows() {
+            let end = Date().addingTimeInterval(Self.longestSearch)
             let element = reader.first(under: window, isCancelled: { Date() > end || isStopped.withLock { $0 } }, where: {
                 button.isMuted(role: $0.role, title: $0.title) != nil
             })
@@ -194,10 +200,29 @@ final class CallMute: Sendable {
         return nil
     }
 
-    private func isMuted(_ element: AXUIElement) -> Bool? {
+    private enum ButtonReading {
+        case muted, on, noAnswer
+        /// Redrawn, or it is another button now.
+        case gone
+
+        var state: MuteState.Reading {
+            switch self {
+            case .muted: .muted
+            case .on: .on
+            case .noAnswer, .gone: .unreadable
+            }
+        }
+    }
+
+    private func reading(of element: AXUIElement) -> ButtonReading {
         var title: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title) == .success else { return nil }
-        return button.isMuted(role: kAXButtonRole, title: title as? String ?? "")
+        switch AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title) {
+        case .success: break
+        case .cannotComplete: return .noAnswer
+        default: return .gone
+        }
+        guard let muted = button.isMuted(role: kAXButtonRole, title: title as? String ?? "") else { return .gone }
+        return muted ? .muted : .on
     }
 
     private func reader() -> AXReader? {
