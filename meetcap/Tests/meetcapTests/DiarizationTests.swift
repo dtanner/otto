@@ -1,6 +1,7 @@
 // ABOUTME: Tests how the words of an utterance are divided between speakers.
 // ABOUTME: Word times are as the speech recognizer gives them: each word lasts until the next one starts.
 
+import Calls
 import FluidAudio
 import Testing
 
@@ -28,11 +29,19 @@ private func runs(_ words: [(String, Double, Int?)], end: Double) -> [String] {
     #expect(runs(words, end: 2.6) == ["0: our own infrastructure and", "1: then we ship."])
 }
 
-@Test func givesUpOnlyOnAStalledDownload() async throws {
-    #expect(try await SetupProgress.unlessStalled(limit: .seconds(30)) { 5 } == 5)
+@Test func waitsForALimitedTimeAndLetsTheWorkFinish() async throws {
+    #expect(try await waiting(atMost: .seconds(30)) { 5 } == 5)
     await #expect(throws: MeetcapError.self) {
-        try await SetupProgress.unlessStalled(limit: .seconds(1)) { try await Task.sleep(for: .seconds(60)) }
+        try await waiting(atMost: .seconds(30)) { throw MeetcapError("no") }
     }
+    let (finished, feed) = AsyncStream.makeStream(of: Bool.self)
+    let late: Bool? = try await waiting(atMost: .milliseconds(50)) {
+        try await Task.sleep(for: .milliseconds(300))
+        feed.yield(true)
+        return true
+    }
+    #expect(late == nil)
+    #expect(await finished.first { $0 } == true)
 }
 
 @Test func firstWordAfterAPauseStaysWithItsSpeaker() {

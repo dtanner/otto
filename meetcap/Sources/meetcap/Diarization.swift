@@ -1,4 +1,3 @@
-import CoreML
 import FluidAudio
 import Foundation
 
@@ -37,7 +36,7 @@ actor CallDiarizer {
     }
 
     init(config: Nemotron3Config = .fast, progressHandler: ProgressHandler? = nil) async throws {
-        let models = try await Self.loadModels(config: config, progressHandler: progressHandler)
+        let models = try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
         diarizer = Nemotron3Diarizer(config: config, models: models)
         numSpeakers = config.numSpeakers
         chunkFrames = config.chunkLen * config.subsamplingFactor
@@ -46,32 +45,6 @@ actor CallDiarizer {
         feedTask = Task { [weak self] in
             for await samples in stream {
                 await self?.process(samples)
-            }
-        }
-    }
-
-    /// A model that Core ML cannot load is taken for damaged and downloaded again, once. The old copy comes back when
-    /// that fails, since it may have been fine.
-    private static func loadModels(
-        config: Nemotron3Config, progressHandler: ProgressHandler?
-    ) async throws -> Nemotron3Models {
-        do {
-            return try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
-        } catch let error as NSError where error.domain == MLModelErrorDomain {
-            report("[speakers: the model does not load, so it is downloaded again: \(error.localizedDescription)]")
-            let files = FileManager.default
-            let folder = SetupProgress.modelsFolder.appendingPathComponent(Repo.nemotron3Diarization.folderName)
-            let aside = folder.appendingPathExtension("old")
-            try? files.removeItem(at: aside)
-            try files.moveItem(at: folder, to: aside)
-            do {
-                let models = try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
-                try? files.removeItem(at: aside)
-                return models
-            } catch {
-                try? files.removeItem(at: folder)
-                try? files.moveItem(at: aside, to: folder)
-                throw error
             }
         }
     }

@@ -71,30 +71,6 @@ final class SetupProgress: Sendable {
         state.withLock { $0.ticker }?.cancel()
     }
 
-    /// Gives up on a download that hangs: when the models folder has not grown for `limit`. `meetcap-app.sh start`
-    /// stops a capture that shows no progress for 2 minutes, so the limit is shorter.
-    static func unlessStalled<T: Sendable>(
-        limit: Duration = .seconds(90), _ load: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        let task = Task { try await load() }
-        let watch = Task {
-            var size = folderSize()
-            var grew = ContinuousClock.now
-            while ContinuousClock.now - grew < limit {
-                try await Task.sleep(for: .seconds(1))
-                let now = folderSize()
-                if now != size { (size, grew) = (now, .now) }
-            }
-            task.cancel()
-        }
-        defer { watch.cancel() }
-        do {
-            return try await task.value
-        } catch where task.isCancelled {
-            throw MeetcapError("no progress for \(limit)")
-        }
-    }
-
     private static func folderSize() -> Int64 {
         guard let files = FileManager.default.enumerator(at: modelsFolder, includingPropertiesForKeys: [.fileSizeKey])
         else { return 0 }
@@ -104,4 +80,19 @@ final class SetupProgress: Sendable {
         }
         return total
     }
+}
+
+/// The result of `work`, or nil when it takes longer than `limit`. The work itself goes on.
+func waiting<T: Sendable>(
+    atMost limit: Duration, for work: @escaping @Sendable () async throws -> T
+) async throws -> T? {
+    let (results, feed) = AsyncStream.makeStream(of: Result<T, any Error>?.self)
+    Task { feed.yield(await Task { try await work() }.result) }
+    let timer = Task {
+        try await Task.sleep(for: limit)
+        feed.yield(nil)
+    }
+    defer { timer.cancel() }
+    for await result in results { return try result?.get() }
+    return nil
 }

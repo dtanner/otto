@@ -169,10 +169,14 @@ func listen(
             var diarizer: CallDiarizer?
             if diarize != false {
                 do {
-                    diarizer = try await SetupProgress.unlessStalled { try await CallDiarizer(progressHandler: setup.handler) }
+                    // A transcript without speakers is better than none, for example on a slow network after an update.
+                    // `meetcap-app.sh start` stops a capture that shows no progress for 2 minutes.
+                    diarizer = try await waiting(atMost: .seconds(90)) { try await CallDiarizer(progressHandler: setup.handler) }
+                    if diarizer == nil {
+                        report("[speakers: not told apart in this meeting; the model is still being downloaded]")
+                    }
                 } catch {
-                    // A transcript without speakers is better than none, for example offline after an update.
-                    report("[speakers: not told apart in this meeting, the model is not available: \(error)]")
+                    report("[speakers: not told apart in this meeting; the model is not available: \(error)]")
                 }
             }
             var namer: SpeakerNamer?
