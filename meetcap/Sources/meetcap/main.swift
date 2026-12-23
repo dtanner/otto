@@ -19,7 +19,7 @@ let usage = """
     "[HH:MM:SS] <speaker>: text" line per utterance to the --out file. --input plays a file at real-time
     pace through one pipeline labeled --speaker instead. With both sources, WebRTC's echo canceller removes the
     call playing on speakers from the mic, unless --no-echo-cancel. As a backstop, a mic line whose words mostly match call speech from the same moment is dropped, unless --keep-bleed.
-    Call audio is diarized (Sortformer) into "Speaker 1".."Speaker 4" lines, labeled --call-speaker when no speaker
+    Call audio is diarized (Nemotron 3) into "Speaker 1".."Speaker 8" lines, labeled --call-speaker when no speaker
     is found; --no-diarize keeps one --call-speaker label. --diarize does the same for an --input file. Ctrl-C or SIGTERM stops
     and writes the line in progress. --pid-file holds the process id while listening.
 

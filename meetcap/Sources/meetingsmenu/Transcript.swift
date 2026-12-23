@@ -46,6 +46,8 @@ struct Transcript: Equatable {
 /// Who is who in a meeting, from its speakers.json.
 struct Speakers: Equatable {
     var names: [String: String] = [:]
+    /// The speakers whose name came from the call window, not from a person.
+    private var automatic: Set<String> = []
     /// The people the call window showed.
     var participants: [String] = []
 
@@ -54,7 +56,18 @@ struct Speakers: Equatable {
         for (speaker, entry) in root["speakers"] as? [String: Any] ?? [:] {
             let name = (entry as? [String: Any])?["name"] ?? entry
             if let name = name as? String, !name.isEmpty { names[speaker] = name }
+            if (entry as? [String: Any])?["source"] as? String == "auto" { automatic.insert(speaker) }
         }
         participants = (root["participants"] as? [Any] ?? []).compactMap { $0 as? String }
+    }
+
+    /// Names to show. People sharing a room are one participant in the call window, so a name found there for several
+    /// speakers keeps their numbers: "Conf Room (Speaker 2)".
+    var shownNames: [String: String] {
+        let uses = Dictionary(grouping: names.values) { $0 }.mapValues(\.count)
+        return names.reduce(into: [:]) { shown, entry in
+            let (speaker, name) = entry
+            shown[speaker] = automatic.contains(speaker) && uses[name, default: 0] > 1 ? "\(name) (\(speaker))" : name
+        }
     }
 }
