@@ -1,13 +1,53 @@
 import Foundation
 
-/// A finished meeting: a folder made by `otto start` that has a summary.
+/// A folder made by `otto start`, whether the meeting is still being recorded or over.
 struct Meeting: Equatable {
     var folder: URL
     var title: String
     var start: Date
+    /// Nil while it is recorded, and if the recording broke off.
+    var ended: Date?
 
+    enum Page: String { case summary = "Summary", transcript = "Transcript", notes = "Notes" }
+    enum SummaryState { case written, beingWritten, missing, nothingSaid }
+
+    /// The folder's name, which no other meeting has.
+    var id: String { folder.lastPathComponent }
     var summary: URL { folder.appendingPathComponent("summary.md") }
     var notes: URL { folder.appendingPathComponent("notes.md") }
+    var transcript: URL { folder.appendingPathComponent("transcript.txt") }
+    var speakers: URL { folder.appendingPathComponent("speakers.json") }
+    var hasSummary: Bool { Meeting.hasText(summary) }
+    /// Whether a Claude session took part, which writes the summary when the meeting ends.
+    var hasSession: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(".responder").path) }
+
+    /// The line under the window's title. `recordingSince` is nil once the meeting is over.
+    func status(recordingSince: Date?, now: Date = Date()) -> String {
+        if let recordingSince { return "Recording for \(RecordingIcon.label(since: recordingSince, now: now))" }
+        guard let ended, ended >= start else { return start.formatted(date: .abbreviated, time: .shortened) }
+        let range = DateIntervalFormatter()
+        range.dateStyle = .medium
+        range.timeStyle = .short
+        return "Ended · \(range.string(from: start, to: ended))"
+    }
+
+    func pages(recording: Bool) -> [Page] {
+        let transcript: [Page] = recording || Meeting.hasText(self.transcript) ? [.transcript] : []
+        return (recording ? transcript : [.summary] + transcript) + (Meeting.hasText(notes) ? [.notes] : [])
+    }
+
+    /// `isWriting`: whether the menu bar app started a summary itself. The meeting's own Claude session starts one when the
+    /// meeting ends, and a second one must not get in its way, so for as long as `otto stop` waits,
+    /// a missing summary counts as on its way.
+    func summaryState(isWriting: Bool, now: Date = Date()) -> SummaryState {
+        if hasSummary { return .written }
+        if isWriting { return .beingWritten }
+        if !Meeting.hasText(transcript) { return .nothingSaid }
+        if hasSession, let ended, now.timeIntervalSince(ended) < 180 {
+            return .beingWritten
+        }
+        return .missing
+    }
 
     /// Same folder as `otto`: `MEET_ROOT`, else `meetingsDir` in the config file, else `~/Meetings`.
     static var root: URL { root() }
@@ -26,19 +66,18 @@ struct Meeting: Equatable {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Meetings", isDirectory: true)
     }
 
-    /// Nil for anything without a `meeting.json` (a folder `otto` didn't make), a dated name and a summary.
+    /// Nil for anything without a `meeting.json` (a folder `otto` didn't make) and a dated name.
     init?(folder: URL, calendar: Calendar = .current) {
         // YYYY-MM-DD-HHMM-<slug>
         guard let match = folder.lastPathComponent.wholeMatch(of: /(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)-(.+)/),
-              let info = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
-              Meeting.hasText(folder.appendingPathComponent("summary.md"))
+              let info = try? Data(contentsOf: folder.appendingPathComponent("meeting.json"))
         else { return nil }
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = calendar.timeZone
         let parts = DateComponents(year: Int(match.1), month: Int(match.2), day: Int(match.3), hour: Int(match.4), minute: Int(match.5))
         guard let start = gregorian.date(from: parts) else { return nil }
 
-        struct Info: Decodable { var purpose: String?; var unnamed: Bool? }
+        struct Info: Decodable { var purpose: String?; var unnamed: Bool?; var ended: String? }
         let decoded = try? JSONDecoder().decode(Info.self, from: info)
         var purpose = decoded?.purpose?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         // Started from the menu, the purpose is only the folder's name, the same for all its meetings.
@@ -47,6 +86,9 @@ struct Meeting: Equatable {
         }
         self.folder = folder
         self.start = start
+        // Ended from a reminder, a meeting has only the mark that its end was meant.
+        ended = decoded?.ended.flatMap { ISO8601DateFormatter().date(from: $0) }
+            ?? Meeting.modified(folder.appendingPathComponent(".stopping"))
         title = purpose.isEmpty ? match.6.replacingOccurrences(of: "-", with: " ") : purpose
     }
 
@@ -58,16 +100,22 @@ struct Meeting: Equatable {
         return text.isEmpty ? nil : text
     }
 
+    private static func modified(_ file: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+    }
+
     static func hasText(_ file: URL) -> Bool {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int ?? 0) > 0
     }
 
-    /// Newest first.
-    static func recent(in root: URL = root, limit: Int) -> [Meeting] {
+    /// Newest first, without the active one and those with nothing to read.
+    static func recent(in root: URL = root, limit: Int, active: Meeting? = nil) -> [Meeting] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
         // The names start with the date, so only as many folders are opened as the limit needs.
         return Array(names.sorted(by: >).lazy
+            .filter { $0 != active?.id }
             .compactMap { Meeting(folder: root.appendingPathComponent($0, isDirectory: true)) }
+            .filter { $0.hasSummary || hasText($0.transcript) }
             .prefix(limit))
     }
 }

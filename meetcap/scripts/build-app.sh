@@ -65,5 +65,5 @@ codesign --force --options runtime $timestamp --sign "$identity" "$menu"
 codesign --force --options runtime $timestamp \
     --entitlements Support/meetcap.entitlements --sign "$identity" "$app"
 codesign --verify --strict --deep "$app"
-if [[ -n $reopen ]]; then open "$menu"; fi
+if [[ -n $reopen ]]; then open ${MEET_ROOT:+--env} ${MEET_ROOT:+"MEET_ROOT=$MEET_ROOT"} "$menu"; fi
 echo "built $app"

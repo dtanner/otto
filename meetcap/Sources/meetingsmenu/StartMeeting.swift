@@ -6,7 +6,13 @@ struct SavedFolder: Decodable, Equatable {
     var path: String
 }
 
-/// What the Start Meeting menu needs: the saved folders in the config file, since when a meeting is recording, and a way to run `otto`.
+/// The meeting being recorded now.
+struct Recording: Equatable {
+    var folder: URL
+    var start: Date
+}
+
+/// What the menu needs: the settings it uses from the config file, the meeting being recorded, and a way to run `otto`.
 enum StartMeeting {
     static let configFile: URL = {
         // `~/.config/meeting-assistant` until version 0.6.0. Moved as meetcap's Config.moveOldFolder does.
@@ -28,15 +34,22 @@ enum StartMeeting {
         return config.folders ?? []
     }
 
+    /// Whether to open the meeting window when a recording starts. On, unless the config file turns it off.
+    static func showsWindow(in file: URL = configFile) -> Bool {
+        struct Config: Decodable { var showMeetingWindow: Bool? }
+        let config = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Config.self, from: $0) }
+        return config?.showMeetingWindow ?? true
+    }
+
     static let bootTime: Date = {
         var time = timeval(), size = MemoryLayout<timeval>.stride
         sysctlbyname("kern.boottime", &time, &size, nil, 0)
         return Date(timeIntervalSince1970: TimeInterval(time.tv_sec))
     }()
 
-    /// When the meeting being recorded began, nil if there is none. The same check as `otto`: the last meeting's meetcap
-    /// is alive, and wrote its pid since the Mac started, since after a power loss the pid may be another program's.
-    static func recordingStart(in root: URL = Meeting.root, bootTime: Date = bootTime) -> Date? {
+    /// Nil if no meeting is being recorded. The same check as `otto`: the last meeting's meetcap is alive, and wrote its
+    /// pid since the Mac started, since after a power loss the pid may be another program's.
+    static func recording(in root: URL = Meeting.root, bootTime: Date = bootTime) -> Recording? {
         func text(_ file: URL) -> String? {
             (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -46,7 +59,7 @@ enum StartMeeting {
               let written = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date,
               written > bootTime
         else { return nil }
-        return written
+        return Recording(folder: URL(fileURLWithPath: folder, isDirectory: true), start: written)
     }
 
     /// `otto` in the "Otto.app" around this one.
@@ -54,14 +67,17 @@ enum StartMeeting {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Resources/otto/otto")
 
-    /// Runs `otto`. `done` gets what it printed if it ended with an error, else nil.
-    static func run(_ arguments: [String], done: @escaping @MainActor (String?) -> Void) {
+    /// Runs `otto`, about the meeting in `folder` if given, else the last one started. `done` gets what it printed if it
+    /// ended with an error, else nil.
+    static func run(_ arguments: [String], folder: URL? = nil, done: @escaping @MainActor (String?) -> Void) {
         let process = Process()
         process.executableURL = meet
         process.arguments = arguments
-        // An app gets a bare PATH, without Homebrew's python3.
+        // An app gets a bare PATH, without Homebrew's python3 and the folder Claude Code installs itself in.
         var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        environment["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+        if let folder { environment["MEET_DIR"] = folder.path }
         process.environment = environment
         let errors = Pipe()
         process.standardError = errors

@@ -17,7 +17,7 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     try summary?.write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
 }
 
-@Test func listsFinishedMeetingsNewestFirst() throws {
+@Test func listsMeetingsWithSomethingToReadNewestFirst() throws {
     let root = try makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     try add("2026-12-11-0900-old", to: root)
@@ -124,7 +124,7 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     try add("2026-12-11-0900-old", to: root)
     let menu = NSMenu()
     let controller = MenuController()
-    controller.fill(menu, with: Meeting.recent(in: root, limit: 10), folders: [SavedFolder(name: "Billing", path: "~/b")], recent: [], recording: false)
+    controller.fill(menu, with: Meeting.recent(in: root, limit: 10), folders: [SavedFolder(name: "Billing", path: "~/b")], recent: [], active: nil)
     #expect(menu.items.map(\.title) == [
         "Start Meeting", "", "Recent meetings", "A purpose", "", "Open Meetings Folder", "Open Config File",
         "", "Start at Login", "Quit",
@@ -132,22 +132,23 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     #expect(menu.items[0].submenu?.items.map(\.title) == [
         "No Folder", "", "Billing", "", "Choose Folder…", "Remove Folder",
     ])
-    controller.fill(menu, with: [], folders: [], recent: [], recording: false)
+    controller.fill(menu, with: [], folders: [], recent: [], active: nil)
     #expect(menu.items[0].submenu?.items.map(\.title) == ["No Folder", "", "Choose Folder…"])
     let recent = ["/code/notes", "/code/app", "/old/app", "/x/billing"].map { URL(fileURLWithPath: $0) }
-    controller.fill(menu, with: [], folders: [SavedFolder(name: "Billing", path: "~/b")], recent: recent, recording: false)
+    controller.fill(menu, with: [], folders: [SavedFolder(name: "Billing", path: "~/b")], recent: recent, active: nil)
     #expect(menu.items[0].submenu?.items.map(\.title) == [
         "No Folder", "", "Billing", "", "Recent", "notes", "code/app", "old/app", "x/billing", "", "Choose Folder…", "Remove Folder",
     ])
     #expect(menu.items[0].submenu?.items[5].representedObject as? String == "/code/notes")
-    controller.fill(menu, with: [], folders: [], recent: [recent[0]], recording: false)
+    controller.fill(menu, with: [], folders: [], recent: [recent[0]], active: nil)
     #expect(menu.items[0].submenu?.items.map(\.title) == ["No Folder", "", "Recent", "notes", "", "Choose Folder…"])
-    controller.fill(menu, with: [], folders: nil, recent: [], recording: false)
+    controller.fill(menu, with: [], folders: nil, recent: [], active: nil)
     #expect(menu.items[0].submenu?.items[2].title == "The config file has an error")
-    controller.fill(menu, with: [], folders: [], recent: [], recording: true)
-    #expect(menu.items.map(\.title).prefix(4) == ["Recording a Meeting", "End Meeting…", "", "No meeting summaries yet"])
+    controller.fill(menu, with: [], folders: [], recent: [], active: Meeting.recent(in: root, limit: 1).first)
+    #expect(menu.items.map(\.title).prefix(4) == ["Active Meeting", "End Meeting…", "", "No meetings yet"])
     #expect(menu.items[0].submenu == nil)
-    #expect(menu.items[0].action == nil)
+    #expect(menu.items[0].subtitle == "A purpose")
+    #expect((menu.items[0].representedObject as? Meeting)?.title == "A purpose")
     #expect(menu.items[1].action != nil)
     #expect(MenuController.shortened(String(repeating: "a", count: 80)).count == 50)
 }

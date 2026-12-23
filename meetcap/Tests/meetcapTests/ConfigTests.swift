@@ -39,6 +39,9 @@ import Testing
     try Data(#"{"aliases": {"Ted": ["Ted Naleid", "Teddy"]}}"#.utf8).write(to: file)
     #expect(try Config.load(from: file).aliases == ["Ted": ["Ted Naleid", "Teddy"]])
     #expect(Config().aliases.isEmpty)
+    #expect(Config().showMeetingWindow)
+    try Data(#"{"showMeetingWindow": false}"#.utf8).write(to: file)
+    #expect(try !Config.load(from: file).showMeetingWindow)
 }
 
 /// Settings files from version 0.8.2 may still name a canceller.
