@@ -15,6 +15,7 @@ actor CallDiarizer {
     private let diarizer: Nemotron3Diarizer
     private let numSpeakers: Int
     private let chunkFrames: Int
+    private var failedChunks = 0
     /// Finalized per-frame probabilities, `numSpeakers` per frame, from frame 0 of the stream.
     private var predictions: [Float] = []
     private var samplesIn = 0
@@ -35,7 +36,7 @@ actor CallDiarizer {
     }
 
     init(config: Nemotron3Config = .fast, progressHandler: ProgressHandler? = nil) async throws {
-        let models = try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
+        let models = try await Self.loadModels(config: config, progressHandler: progressHandler)
         diarizer = Nemotron3Diarizer(config: config, models: models)
         numSpeakers = config.numSpeakers
         chunkFrames = config.chunkLen * config.subsamplingFactor
@@ -45,6 +46,23 @@ actor CallDiarizer {
             for await samples in stream {
                 await self?.process(samples)
             }
+        }
+    }
+
+    /// A download that was complete but does not load is damaged, so it is fetched again, once.
+    private static func loadModels(
+        config: Nemotron3Config, progressHandler: ProgressHandler?
+    ) async throws -> Nemotron3Models {
+        let folder = SetupProgress.modelsFolder.appendingPathComponent(Repo.nemotron3Diarization.folderName)
+        // Written once everything is downloaded.
+        let marker = folder.appendingPathComponent(ModelNames.Nemotron3.weightsVersionFile)
+        let wasComplete = FileManager.default.fileExists(atPath: marker.path)
+        do {
+            return try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
+        } catch where wasComplete && !(error is URLError) && !(error is CancellationError) {
+            report("[speakers: the model does not load, so it is downloaded again: \(error)]")
+            try FileManager.default.removeItem(at: folder)
+            return try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
         }
     }
 
@@ -78,10 +96,16 @@ actor CallDiarizer {
             for chunk in try diarizer.processBufferedAudio() { predictions += chunk.probabilities }
         } catch {
             report("diarization failed: \(error)")
-            // The failed chunk is gone; silence in its place keeps later frames at their time.
-            predictions += [Float](repeating: 0, count: chunkFrames * numSpeakers)
+            // The failed chunk is lost, and so are chunks that worked in the same call.
+            failedChunks += 1
+            fillWithSilence(to: diarizer.streamedFrameCount + failedChunks * chunkFrames)
         }
         resumeWaiters()
+    }
+
+    /// Stands in for frames that were lost, so later ones keep their time.
+    private func fillWithSilence(to frame: Int) {
+        predictions += [Float](repeating: 0, count: max(0, frame - framesFinalized) * numSpeakers)
     }
 
     /// Waits until frames up to `sample` are final, or `timeout` passes (then the frames that exist are used).
@@ -132,6 +156,7 @@ actor CallDiarizer {
             for chunk in try diarizer.finishStream() { predictions += chunk.probabilities }
         } catch {
             report("diarization finalize failed: \(error)")
+            fillWithSilence(to: samplesIn / Self.frameSamples + 1)
         }
         resumeWaiters()
     }
@@ -169,12 +194,19 @@ struct LevelGain {
     }
 }
 
+extension WordTiming {
+    /// A word's end time stretches across any silence after it (to the next token), so it is heard for at most 0.4 s;
+    /// otherwise a speaker's last word reaches into the next speaker's turn.
+    var heardEnd: TimeInterval { min(endTime, startTime + 0.4) }
+}
+
 /// One stretch of an utterance attributed to one speaker slot (nil: no slot was active).
 struct SpeakerRun {
     var slot: Int?
     var words: [WordTiming]
     var start: TimeInterval { words.first?.startTime ?? 0 }
     var end: TimeInterval { words.last?.endTime ?? 0 }
+    var heardEnd: TimeInterval { words.last?.heardEnd ?? 0 }
     var text: String { words.map(\.word).joined(separator: " ") }
 }
 
@@ -207,8 +239,8 @@ func speakerRuns(
         let target: Int
         switch (left, right) {
         case let (l?, r?):
-            let leftGap = runs[index].start - runs[l].end
-            let rightGap = runs[r].start - runs[index].end
+            let leftGap = runs[index].start - runs[l].heardEnd
+            let rightGap = runs[r].start - runs[index].heardEnd
             if abs(leftGap - rightGap) > 0.25 {
                 target = leftGap < rightGap ? l : r
             } else {

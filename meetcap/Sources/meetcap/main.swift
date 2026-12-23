@@ -166,7 +166,15 @@ func listen(
             pipelines.append(Pipeline(listener: listener, frames: frames, stop: { capture.stop() }))
         }
         if sources.contains("call") {
-            let diarizer = diarize != false ? try await CallDiarizer(progressHandler: setup.handler) : nil
+            var diarizer: CallDiarizer?
+            if diarize != false {
+                do {
+                    diarizer = try await CallDiarizer(progressHandler: setup.handler)
+                } catch {
+                    // A transcript without speakers is better than none, for example offline after an update.
+                    report("[speakers: not told apart in this meeting, the model is not available: \(error)]")
+                }
+            }
             var namer: SpeakerNamer?
             if diarizer != nil, names, callApps.contains(slackBundleID) {
                 let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
