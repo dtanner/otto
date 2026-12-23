@@ -77,6 +77,28 @@ private func say(_ engine: TriggerEngine, _ text: String, _ start: Double, _ end
     #expect(log.events == [TriggerEvent(.ask, source: .hotkey, text: "Who owns this?", at: at(11))])
 }
 
+@Test func whatIsSaidAfterAMuteIsNoAsk() async {
+    let (engine, log) = engine()
+    await engine.hotkey(at: at(0))
+    await engine.muted(at: at(2))
+    await say(engine, "Yes, Friday works.", 5, 6)
+    // The mute is known before the line with the wake phrase, whose end can be a moment after it.
+    await engine.muted(at: at(21.9))
+    await say(engine, "Hey Otto.", 21, 22)
+    await say(engine, "I agree.", 25, 26)
+    #expect(log.events.isEmpty)
+}
+
+@Test func anAskFromBeforeAMuteCounts() async {
+    let (engine, log) = engine()
+    await engine.hotkey(at: at(0))
+    await engine.muted(at: at(3))
+    await say(engine, "Who owns this?", 1, 3)
+    await engine.hotkey(at: at(10))
+    await say(engine, "What is next?", 11, 12)
+    #expect(log.events.map(\.text) == ["Who owns this?", "What is next?"])
+}
+
 @Test func hotkeyPlusWakePhraseIsOneAsk() async {
     let (engine, log) = engine()
     await engine.hotkey(at: at(0))

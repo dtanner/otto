@@ -80,7 +80,7 @@ final class TriggerRun {
     private var notes: Task<Void, Never>?
     private let consumer: Task<Void, Never>
 
-    init(config: Config, asks: URL, lines: AsyncStream<WrittenLine>, listener: Listener) throws {
+    init(config: Config, asks: URL, lines: AsyncStream<WrittenLine>, listener: Listener, mute: CallMute?) throws {
         let writer = try EventWriter(url: asks)
         let engine = TriggerEngine(
             wakePhrases: config.wakePhrases, emit: { try writer.write($0) },
@@ -93,10 +93,23 @@ final class TriggerRun {
                 await engine.line(isUser: line.source != .call, start: line.start, end: line.end, text: line.text)
             }
         }
+        mute?.whenMuted { time in
+            Task {
+                // What is said after a short mute gets its own line, or it would pass for part of the question.
+                await listener.cut(startedBefore: time, at: time)
+                await engine.muted(at: time)
+            }
+        }
         // A bad shortcut is a config mistake and stops the start; a shortcut another app holds leaves the wake phrase.
         let shortcut = try Shortcut(config.hotkey)
         do {
             hotkey = try Hotkey(shortcut) {
+                // The next thing said after unmuting is for the call, not for Otto.
+                if mute?.isMuted == true {
+                    report("  (hotkey: ignored while muted in the call)")
+                    NSSound(named: "Basso")?.play()
+                    return
+                }
                 let now = Date()
                 Task {
                     await listener.cut(startedBefore: now.addingTimeInterval(-TriggerEngine.grace))

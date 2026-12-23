@@ -238,14 +238,14 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 
 - **"macOS does not let Otto record into a cloud-synced folder".** Dropbox, Google Drive, OneDrive and iCloud Drive folders are protected, and macOS refuses before Otto can ask for access. Set [`meetingsDir`](#settings) to a folder outside them
 - **No `Speaker N` lines.** Check the system audio permission. If it is granted, run `meetcap processes` during the call and check that the app playing audio is in `callApps`
-- **None of your own lines.** Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
+- **None of your own lines.** Check that you are not muted in the Slack huddle; the log says when Otto found you muted. Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
 - **Your lines repeat what others said.** Echo cancellation is not working with this mic and speakers. From a checkout, `just echo-check` measures it; please open an issue with its output
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
 - **All call lines say `Call:`.** The model that tells speakers apart (190 MB) was not there in time; `meetcap.log` says why. After 90 seconds the meeting is recorded without it while the download goes on. Later meetings have speakers once a download has finished; one that is cut off by the end of a meeting starts over. If the log says that the model does not load, delete `~/Library/Application Support/FluidAudio/Models/nemotron-3-diarization` to download it again
 - **Two people share a number.** Diarization holds at most 8 speakers on the call, and can take two similar voices for one
 - **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **A call was not recorded automatically.** The line under **Record Calls Automatically** in the menu says why, if Otto noticed the call. `meetcap calls --watch 60` during a call shows what it sees; your terminal needs the Accessibility permission for that
-- **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
+- **The hotkey does nothing.** While you are muted in a Slack huddle it only plays a sound. Another app may own it; pick a different `hotkey`
 - **No reminders.** Turn on Otto in System Settings > Notifications; choose the persistent style there to keep them on screen. A Focus, or sharing your screen, can hide them
 - **`otto stop` finds no summary.** The Claude session was closed or is waiting at a prompt. Once it is closed, `otto finish` writes the summary from the transcript
 - **A second `otto start` refuses.** Only one meeting starts at a time, also while the first start is still downloading the speech models
@@ -266,6 +266,8 @@ Speaker names come from the Slack huddle or Teams meeting window: while someone 
 `meetcap processes` lists every app Core Audio sees as an audio client, with bundle IDs. Use it to check the IDs on a new machine or a new build of Teams, and pass them with `--call-apps` (a bundle ID also matches its helpers, such as `com.tinyspeck.slackmacgap.helper`).
 
 You don't need headphones. Echo cancellation removes the call from the mic signal before transcription, and keeps your voice when you talk over it. It is the canceller from [WebRTC](https://webrtc.org), inside Otto, and compares the mic with the tapped call audio. So it removes only the call, not other sound the Mac plays, and a recording of the mic alone (`--sources mic`) has none. `--no-echo-cancel` turns it off.
+
+While you are muted in a Slack huddle, your mic is not transcribed, and neither the wake phrase nor the hotkey works. Otto reads this from the huddle's mute button, so it needs the Accessibility permission and Slack in English. When it can't read the button for 10 seconds, or another call app uses the mic too, it transcribes the mic. The mute button of Teams is not followed yet.
 
 As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
 

@@ -106,6 +106,16 @@ func listen(
     // `meetcap-app.sh start` takes this pid to stop a start that is interrupted while the models download.
     report("[starting, pid \(getpid())]")
     let setup = SetupProgress()
+    // Without the call there is no mute button to follow. It takes a moment to find, so the search starts before the mic.
+    let mute = input == nil && sources == ["mic", "call"] && callApps.contains(slackBundleID)
+        ? CallMute(.slack, callApps: callApps) : nil
+    // Until the meeting runs, a signal ends the program at once, but Slack must be left as it was.
+    let interrupts = Interrupts { signal in
+        mute?.stop()
+        exit(128 + signal)
+    }
+    mute?.start()
+    defer { mute?.stop() }
     let vad = try await VadManager(progressHandler: setup.handler)
     var asr: AsrManager?
     if options.finalText == .tdt {
@@ -145,6 +155,7 @@ func listen(
     } else {
         if sources.contains("mic") {
             if let reason = await MicCapture.requestPermission() {
+                mute?.stop()
                 fail("microphone access \(reason): allow Otto (or your terminal app) in System Settings > Privacy & Security > Microphone")
             }
             let listener = try await makeListener(speaker: options.speaker, source: .mic)
@@ -157,6 +168,7 @@ func listen(
                 frames = canceller.cleaning(frames)
                 report("[echo: cancellation on]")
             }
+            if let mute { frames = mute.silencing(frames) }
             if let seconds = options.testStopMicAfter {
                 Task {
                     try? await Task.sleep(for: .seconds(seconds))
@@ -207,7 +219,7 @@ func listen(
     let folder = options.output.deletingLastPathComponent()
     let asks = folder.appendingPathComponent("asks.txt")
     if let triggers, let own = pipelines.first?.listener {
-        triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own)
+        triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own, mute: mute)
     }
     defer { triggerRun?.stop() }
 
@@ -240,16 +252,7 @@ func listen(
         if !Task.isCancelled { endMeeting("the call ended") }
     } : nil
     defer { callEnd?.cancel() }
-    var signalSources: [DispatchSourceSignal] = []
-    for sig in [SIGINT, SIGTERM] {
-        signal(sig, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-        source.setEventHandler {
-            MainActor.assumeIsolated { endStreams() }
-        }
-        source.resume()
-        signalSources.append(source)
-    }
+    interrupts.action = { _ in endStreams() }
 
     for (pipeline, task) in zip(pipelines, tasks) {
         do {
@@ -273,7 +276,7 @@ func listen(
             await pipeline.listener.speaker, latencies.count, pick(0.5), pick(0.9), latencies.last!
         ))
     }
-    signalSources.forEach { $0.cancel() }
+    interrupts.stop()
 }
 
 func loadConfig(_ args: [String]) throws -> Config {
