@@ -580,6 +580,13 @@ exit 0
         self.assertNotEqual(second, folder)
         self.assertTrue(folder.exists() and second.exists())
 
+    def test_folder_names_keep_the_letters_under_accents(self):
+        slug = self.load().slug
+        # Slack gives a letter and its accent as two characters, or as one.
+        self.assertEqual(slug("Jose\u0301 Nu\u00f1ez"), "jose-nunez")
+        self.assertEqual(slug("Stra\u00dfe \u00c6r\u00f8 \u0141\u00f3d\u017a"), "strasse-aero-lodz")
+        self.assertEqual(slug("\u4f1a\u8b70"), "meeting")
+
     def test_a_call_in_which_nothing_was_said_is_deleted(self):
         module, folder, *_ = self.recording()
         self.assertFalse(folder.exists())
