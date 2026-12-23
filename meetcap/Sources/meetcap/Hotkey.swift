@@ -80,7 +80,7 @@ final class TriggerRun {
     private var notes: Task<Void, Never>?
     private let consumer: Task<Void, Never>
 
-    init(config: Config, asks: URL, lines: AsyncStream<WrittenLine>, listener: Listener) throws {
+    init(config: Config, asks: URL, lines: AsyncStream<WrittenLine>, listener: Listener, mute: CallMute?) throws {
         let writer = try EventWriter(url: asks)
         let engine = TriggerEngine(
             wakePhrases: config.wakePhrases, emit: { try writer.write($0) },
@@ -97,6 +97,12 @@ final class TriggerRun {
         let shortcut = try Shortcut(config.hotkey)
         do {
             hotkey = try Hotkey(shortcut) {
+                // The next thing said after unmuting is for the call, not for Otto.
+                if mute?.isMuted == true {
+                    report("  (hotkey: ignored while muted in the call)")
+                    NSSound(named: "Basso")?.play()
+                    return
+                }
                 let now = Date()
                 Task {
                     await listener.cut(startedBefore: now.addingTimeInterval(-TriggerEngine.grace))

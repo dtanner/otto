@@ -136,6 +136,9 @@ func listen(
     let canceller = options.echoCancel && input == nil && sources == ["mic", "call"] ? try EchoCanceller() : nil
     let callCapture = CallCapture(apps: callApps, meter: options.meter)
     var callFrames: AsyncStream<AudioFrame>?
+    // Without the call there is no mute button to follow.
+    let mute = input == nil && sources == ["mic", "call"] && callApps.contains(slackBundleID) ? CallMute(.slack) : nil
+    defer { mute?.stop() }
     if let input {
         let diarizer = diarize == true ? try await CallDiarizer(progressHandler: setup.handler) : nil
         var frames = try fileFrames(input)
@@ -152,11 +155,13 @@ func listen(
             // A call may be playing already, and the canceller has to hear it from the mic's first sample on, not only
             // once the models of the call pipeline are loaded.
             if let canceller { callFrames = canceller.hearing(callCapture.start()) }
+            mute?.start()
             var frames = try capture.start(channel: options.channel, meter: options.meter)
             if let canceller {
                 frames = canceller.cleaning(frames)
                 report("[echo: cancellation on]")
             }
+            if let mute { frames = mute.silencing(frames) }
             if let seconds = options.testStopMicAfter {
                 Task {
                     try? await Task.sleep(for: .seconds(seconds))
@@ -207,7 +212,7 @@ func listen(
     let folder = options.output.deletingLastPathComponent()
     let asks = folder.appendingPathComponent("asks.txt")
     if let triggers, let own = pipelines.first?.listener {
-        triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own)
+        triggerRun = try TriggerRun(config: triggers, asks: asks, lines: lines, listener: own, mute: mute)
     }
     defer { triggerRun?.stop() }
 
