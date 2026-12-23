@@ -20,6 +20,21 @@ private func runs(_ words: [(String, Double, Int?)], end: Double) -> [String] {
     #expect(runs(words, end: 3.4) == ["0: write the ticket for that.", "1: Thanks, I think we are done."])
 }
 
+@Test func aLongWordIsNoPause() {
+    let words: [(String, Double, Int?)] = [
+        ("our", 0, 0), ("own", 0.3, 0), ("infrastructure", 0.6, 0), ("and", 1.5, nil),
+        ("then", 1.7, 1), ("we", 2, 1), ("ship.", 2.2, 1),
+    ]
+    #expect(runs(words, end: 2.6) == ["0: our own infrastructure and", "1: then we ship."])
+}
+
+@Test func givesUpOnlyOnAStalledDownload() async throws {
+    #expect(try await SetupProgress.unlessStalled(limit: .seconds(30)) { 5 } == 5)
+    await #expect(throws: MeetcapError.self) {
+        try await SetupProgress.unlessStalled(limit: .seconds(1)) { try await Task.sleep(for: .seconds(60)) }
+    }
+}
+
 @Test func firstWordAfterAPauseStaysWithItsSpeaker() {
     let words: [(String, Double, Int?)] = [
         ("anything", 0, 0), ("else", 0.4, 0), ("on", 0.7, 0), ("billing?", 0.9, 0),

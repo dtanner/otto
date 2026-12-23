@@ -1,3 +1,4 @@
+import CoreML
 import FluidAudio
 import Foundation
 
@@ -49,20 +50,29 @@ actor CallDiarizer {
         }
     }
 
-    /// A download that was complete but does not load is damaged, so it is fetched again, once.
+    /// A model that Core ML cannot load is taken for damaged and downloaded again, once. The old copy comes back when
+    /// that fails, since it may have been fine.
     private static func loadModels(
         config: Nemotron3Config, progressHandler: ProgressHandler?
     ) async throws -> Nemotron3Models {
-        let folder = SetupProgress.modelsFolder.appendingPathComponent(Repo.nemotron3Diarization.folderName)
-        // Written once everything is downloaded.
-        let marker = folder.appendingPathComponent(ModelNames.Nemotron3.weightsVersionFile)
-        let wasComplete = FileManager.default.fileExists(atPath: marker.path)
         do {
             return try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
-        } catch where wasComplete && !(error is URLError) && !(error is CancellationError) {
-            report("[speakers: the model does not load, so it is downloaded again: \(error)]")
-            try FileManager.default.removeItem(at: folder)
-            return try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
+        } catch let error as NSError where error.domain == MLModelErrorDomain {
+            report("[speakers: the model does not load, so it is downloaded again: \(error.localizedDescription)]")
+            let files = FileManager.default
+            let folder = SetupProgress.modelsFolder.appendingPathComponent(Repo.nemotron3Diarization.folderName)
+            let aside = folder.appendingPathExtension("old")
+            try? files.removeItem(at: aside)
+            try files.moveItem(at: folder, to: aside)
+            do {
+                let models = try await Nemotron3Models.loadFromHuggingFace(config: config, progressHandler: progressHandler)
+                try? files.removeItem(at: aside)
+                return models
+            } catch {
+                try? files.removeItem(at: folder)
+                try? files.moveItem(at: aside, to: folder)
+                throw error
+            }
         }
     }
 
@@ -195,9 +205,9 @@ struct LevelGain {
 }
 
 extension WordTiming {
-    /// A word's end time stretches across any silence after it (to the next token), so it is heard for at most 0.4 s;
-    /// otherwise a speaker's last word reaches into the next speaker's turn.
-    var heardEnd: TimeInterval { min(endTime, startTime + 0.4) }
+    /// About when the word is over. `endTime` stretches across any silence after it (to the next token), so it is
+    /// limited to the time a word of this length takes.
+    var heardEnd: TimeInterval { min(endTime, startTime + max(0.4, 0.08 * Double(word.count))) }
 }
 
 /// One stretch of an utterance attributed to one speaker slot (nil: no slot was active).

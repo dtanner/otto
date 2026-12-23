@@ -169,14 +169,15 @@ func listen(
             var diarizer: CallDiarizer?
             if diarize != false {
                 do {
-                    diarizer = try await CallDiarizer(progressHandler: setup.handler)
+                    diarizer = try await SetupProgress.unlessStalled { try await CallDiarizer(progressHandler: setup.handler) }
                 } catch {
                     // A transcript without speakers is better than none, for example offline after an update.
                     report("[speakers: not told apart in this meeting, the model is not available: \(error)]")
                 }
             }
             var namer: SpeakerNamer?
-            if diarizer != nil, names, callApps.contains(slackBundleID) {
+            // Also without a diarizer: it notes who is on the call.
+            if diarize != false, names, callApps.contains(slackBundleID) {
                 let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
                 namer = SpeakerNamer(file: file)
             }

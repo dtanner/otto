@@ -262,8 +262,11 @@ extension Listener {
                 source: source, start: utteranceStart, end: lastVoicedArrival, speaker: await label(s), text: text)
         }
         var slots: [Int?] = []
+        // A word's end time stretches across any silence after it (to the next token), so judge each word on at most
+        // its first 0.4 s; otherwise a speaker's last word reaches into the next speaker's turn.
         for word in words {
-            slots.append(await slot(from: word.startTime + shift, to: word.heardEnd + shift))
+            let start = word.startTime + shift
+            slots.append(await slot(from: start, to: start + min(word.endTime - word.startTime, 0.4)))
         }
         let runs = speakerRuns(words: words, slots: slots)
         var labels: [String] = []
