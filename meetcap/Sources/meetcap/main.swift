@@ -1,4 +1,5 @@
 import AppKit
+import Calls
 import FluidAudio
 import Foundation
 
@@ -8,9 +9,10 @@ let usage = """
       meetcap processes
       meetcap config [--config <path>]
       meetcap huddle [--watch <seconds>]
+      meetcap calls [--watch <seconds>]
       meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
       meetcap listen [--out transcript.txt] [--sources mic,call] [--speaker <name>] [--call-speaker Call]
-                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--no-triggers] [--triggers] [--config <path>] [--verbose]
+                     [--call-apps <bundle-id-or-name,...>] [--keep-bleed] [--no-echo-cancel] [--no-diarize] [--no-names] [--input <audio-file> [--diarize]] [--final tdt|eou] [--model v2|v3|ultra] [--eou-debounce <ms>] [--channel <n>] [--meter] [--pid-file <path>] [--no-triggers] [--triggers] [--end-with-call] [--config <path>] [--verbose]
 
     listen captures the microphone and the call audio of Teams/Slack (a Core Audio process tap; --call-apps
     takes bundle IDs, which also match their helper processes, or executable names) and appends one
@@ -29,12 +31,15 @@ let usage = """
     --no-triggers turns this off; --triggers turns it on for an --input file.
 
     With triggers on, the app also shows a notification with an End button when the call ended, after a quiet spell and
-    in a long meeting. It never ends a meeting unasked.
+    in a long meeting. It never ends a meeting unasked, unless --end-with-call: then it shows no reminders, and ends the
+    meeting once no call app has used the mic for 3 s.
 
     Defaults for the hotkey, wake phrases, notes interval, reminders, call apps and mic channel come from
     ~/.config/otto/config.json or the --config file; config prints the settings in effect.
 
     huddle prints the participants of the open Slack huddle or Teams meeting and, with --watch, who is highlighted as speaking.
+    calls prints the call that automatic call recording would record now and, with --watch, each change. It needs the
+    Accessibility permission to read the titles of the call apps' windows.
     ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
     every change to <out-dir>/changes.txt. The files can contain message text.
     """
@@ -95,7 +100,7 @@ struct Pipeline {
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
-    diarize: Bool?, names: Bool, triggers: Config?, input: URL?, pidFile: URL?
+    diarize: Bool?, names: Bool, triggers: Config?, endWithCall: Bool, input: URL?, pidFile: URL?
 ) async throws {
     let loadStart = Date()
     // `meetcap-app.sh start` takes this pid to stop a start that is interrupted while the models download.
@@ -109,7 +114,7 @@ func listen(
             try await AsrModels.downloadAndLoad(version: options.model, progressHandler: setup.handler))
         asr = manager
     }
-    let reminders = triggers.flatMap { ReminderRun(config: $0, callApps: callApps) }
+    let reminders = endWithCall ? nil : triggers.flatMap { ReminderRun(config: $0, callApps: callApps) }
     let (lines, lineFeed) = AsyncStream.makeStream(of: WrittenLine.self, bufferingPolicy: .unbounded)
     let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed) {
         lineFeed.yield($0)
@@ -206,16 +211,22 @@ func listen(
             if let stop = pipeline.stop { stop() } else { task.cancel() }
         }
     }
-    var endedByReminder = false
-    reminders?.start {
-        guard !endedByReminder else { return }
-        endedByReminder = true
-        report("[ending the meeting from the reminder]")
+    var endedHere = false
+    let endMeeting: @MainActor (String) -> Void = { reason in
+        guard !endedHere else { return }
+        endedHere = true
+        report("[ending the meeting: \(reason)]")
         // Tells `otto watch` that this is not a crash, as `otto stop` does.
         FileManager.default.createFile(atPath: folder.appendingPathComponent(".stopping").path, contents: nil)
         endStreams()
     }
+    reminders?.start { endMeeting("chosen in the reminder") }
     defer { reminders?.stop() }
+    let callEnd = endWithCall ? Task {
+        await callToEnd(apps: callApps)
+        if !Task.isCancelled { endMeeting("the call ended") }
+    } : nil
+    defer { callEnd?.cancel() }
     var signalSources: [DispatchSourceSignal] = []
     for sig in [SIGINT, SIGTERM] {
         signal(sig, SIG_IGN)
@@ -237,7 +248,7 @@ func listen(
     lineFeed.finish()
     await triggerRun?.drain()
     // After the last line, so the summary is written from the whole transcript.
-    if endedByReminder { try EventWriter(url: asks).write(TriggerEvent(.stop, at: Date())) }
+    if endedHere { try EventWriter(url: asks).write(TriggerEvent(.stop, at: Date())) }
 
     if let delay = await canceller?.delay { report("[echo: the call reached the mic after \(delay) ms]") }
     for pipeline in pipelines {
@@ -271,6 +282,10 @@ func run(_ command: String, _ args: [String]) async throws {
         let text = option("--watch", in: args) ?? "0"
         guard let watch = Double(text), watch >= 0 else { fail("bad --watch '\(text)'") }
         try watchHuddle(seconds: watch)
+    case "calls":
+        let text = option("--watch", in: args) ?? "0"
+        guard let watch = Double(text), watch >= 0 else { fail("bad --watch '\(text)'") }
+        try await watchCalls(apps: loadConfig(args).callApps, seconds: watch)
     case "ax-dump":
         guard let path = args.first, !path.hasPrefix("--") else { fail(usage) }
         var watch = 0.0
@@ -321,7 +336,8 @@ func run(_ command: String, _ args: [String]) async throws {
             options, sources: sources, callApps: callApps, callSpeaker: option("--call-speaker", in: args) ?? "Call",
             dropBleed: !args.contains("--keep-bleed"),
             diarize: args.contains("--no-diarize") ? false : args.contains("--diarize") ? true : nil,
-            names: !args.contains("--no-names"), triggers: triggers ? config : nil, input: input, pidFile: pidFile)
+            names: !args.contains("--no-names"), triggers: triggers ? config : nil,
+            endWithCall: args.contains("--end-with-call"), input: input, pidFile: pidFile)
     default:
         fail(usage)
     }

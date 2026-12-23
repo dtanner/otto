@@ -10,6 +10,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The time the icon shows, nil while nothing is recorded.
     private var shownTime: String?
     private let windows = MeetingWindows()
+    private let calls = CallRecorder()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = Self.shortcuts()
@@ -26,11 +27,13 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
         windows.onEnd = { [weak self] in self?.endMeeting() }
+        calls.start()
         updateIcon()
         // Looking at the process also notices a recording that crashed. `.common` keeps the time right while the menu is open.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateIcon()
+                self?.windows.closeDeleted()
                 self?.windows.showNewRecording()
             }
         }
@@ -76,6 +79,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             menu.addItem(withTitle: "Start Meeting", action: nil, keyEquivalent: "").submenu = startMenu(folders?.map(\.name), recent)
         }
+        let automatic = add(menu, "Record Calls Automatically", #selector(toggleCalls))
+        automatic.state = calls.isOn ? .on : .off
+        automatic.subtitle = calls.note.map(Self.shortened)
+        automatic.toolTip = calls.note
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: meetings.isEmpty ? "No meetings yet" : "Recent meetings"))
         for meeting in meetings {
@@ -250,6 +257,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func toggleCalls() { calls.toggle() }
+
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled {
@@ -265,9 +274,11 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
+}
 
+private extension MenuController {
     /// The menu bar while a meeting window is open. Quit has no Cmd-Q, because it also removes the menu bar item.
-    private static func shortcuts() -> NSMenu {
+    static func shortcuts() -> NSMenu {
         let app = NSMenu(title: "Otto")
         app.addItem(withTitle: "Hide Otto", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Otto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")

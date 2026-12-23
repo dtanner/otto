@@ -8,6 +8,7 @@ Bring Claude Code into your Teams meetings and Slack huddles. Ask a question out
 - **Notes as you go**: decisions, action items and open questions, updated every 10 minutes
 - **A summary at the end**, with speakers named from the call window where possible
 - **A window with the live transcript**, where you can name speakers and end the meeting
+- **Records calls by itself**, if you turn that on: a meeting starts and ends with the Slack huddle or Teams meeting
 - **Past meetings at hand**: summaries in the menu bar, search across meetings, and a recap of what is still open
 - **Private by design**: no bot joins the call, and recording and transcription happen on your Mac. Claude gets transcript text, never audio, and only when you ask, when notes are due, or when the meeting ends
 
@@ -33,7 +34,7 @@ Do this once, before a real meeting:
 
 ### Permissions
 
-All are in System Settings > Privacy & Security, granted to Otto, not to the terminal.
+All are in System Settings > Privacy & Security, granted to Otto, not to the terminal. [Automatic call recording](#record-calls-automatically) also needs Accessibility and Notifications for **Otto Menu**, the menu bar app, which macOS lists separately.
 
 | Permission | Used for | Without it |
 |---|---|---|
@@ -80,7 +81,7 @@ Claude runs in Claude Code's auto mode: its own commands, the notes and web sear
 - Quitting Claude while recording asks whether to end the meeting: Enter ends it and writes the summary, `n` keeps recording. Closing the terminal window ends it too
 - **End Meeting…** in the menu bar, **End Meeting** in the meeting window, or `otto stop` from another terminal, ends the recording and waits for the summary. Leave the Claude session open until then
 
-A meeting never ends by itself, but a notification offers **End meeting** and **Keep recording** when you may have forgotten one: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour.
+A meeting you started never ends by itself, but a notification offers **End meeting** and **Keep recording** when you may have forgotten one: 2 minutes after the Teams or Slack call ended, after 15 minutes without speech, and after 3 hours, then every hour.
 
 ### If Claude was closed
 
@@ -139,6 +140,20 @@ The menu opens Terminal, unless `terminal` in the config file says otherwise. It
 | Montty, in a new tab | `["/Applications/Montty.app/Contents/MacOS/montty", "tab", "new", "--focus", "--name", "{name}", "--dir", "{folder}", "--", "{script}"]` |
 
 Montty 0.6.5 and earlier open tabs only for a program running inside Montty.
+
+### Record calls automatically
+
+Turn on **Record Calls Automatically** in the menu bar, and a meeting starts when a Slack huddle or Teams meeting does and ends a few seconds after you leave it. It is off by default, and works while the menu bar app is running, so turn on **Start at Login** too. macOS asks to allow Otto Menu under Accessibility, which it needs to read the titles of the call apps' windows.
+
+- No Claude session starts. Type [`/otto`](#from-a-claude-session-you-already-have) in one during the call to ask questions and get notes and a summary, or press **Summarize** in the [meeting window](#the-meeting-window) afterward
+- The meeting is named after the channel, person or Teams meeting
+- A meeting that is already recording when a call starts is left alone, and doesn't end with the call
+- Calls that overlap are one meeting, which ends with the last of them
+- If you end the meeting during a call, the rest of the call is not recorded
+- If nothing was said, the meeting is deleted, unless a Claude session joined it
+- There are no reminders to end it. Quitting the menu bar app or turning the setting off during a call doesn't stop the recording; it still ends with the call
+
+A call is found by its window: the huddle window in Slack, the meeting window in Teams (in English). If a call app uses the mic for 30 seconds without one, a notification says that nothing is being recorded, and you can start a meeting yourself. Only the apps in [`callApps`](#settings) are watched.
 
 ## The meeting window
 
@@ -222,6 +237,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
 - **Two people share a number.** Diarization holds at most 4 speakers on the call
 - **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
+- **A call was not recorded automatically.** The line under **Record Calls Automatically** in the menu says why, if Otto noticed the call. `meetcap calls --watch 60` during a call shows what it sees; your terminal needs the Accessibility permission for that
 - **The hotkey does nothing.** Another app may own it; pick a different `hotkey`
 - **No reminders.** Turn on Otto in System Settings > Notifications; choose the persistent style there to keep them on screen. A Focus, or sharing your screen, can hide them
 - **`otto stop` finds no summary.** The Claude session was closed or is waiting at a prompt. Once it is closed, `otto finish` writes the summary from the transcript

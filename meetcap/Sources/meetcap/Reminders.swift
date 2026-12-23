@@ -1,3 +1,4 @@
+import Calls
 import Foundation
 import os
 import UserNotifications
@@ -119,7 +120,7 @@ final class ReminderRun: NSObject, UNUserNotificationCenterDelegate {
                 report("[reminders: \(error.localizedDescription)]")
             }
             while !Task.isCancelled {
-                let hasMic = await Task.detached { isRecording(apps: callApps) }.value
+                let hasMic = await Task.detached { !appsHoldingMic(callApps).isEmpty }.value
                 if let reminder = rules.withLock({ $0.check(callAppHasMic: hasMic, at: Date()) }) { await show(reminder) }
                 try? await Task.sleep(for: .seconds(5))
             }

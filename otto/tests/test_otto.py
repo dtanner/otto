@@ -548,6 +548,67 @@ exit 0
         with self.assertRaisesRegex(SystemExit, "type /otto"):
             self.attach(module, "")
 
+    def recording(self, says="", stopping=True, joined=False):
+        """Runs `otto record` with a capture that ends by itself. Returns the module, the folder and what capture was given."""
+        module, given = self.load(), []
+        module.ROOT = Path(self.tmp.name)
+        module.check_app = module.open_menu = lambda: None
+        module.load_config = lambda: {"retentionDays": 7, "defaultModel": "m", "userName": "Ted"}
+        module.time = types.SimpleNamespace(time=time.time, sleep=lambda seconds: None)
+
+        def start(folder, extra):
+            given.append((folder, extra, json.loads((folder / "meeting.json").read_text())))
+            (folder / "transcript.txt").write_text(says)
+            if stopping:
+                (folder / ".stopping").touch()
+            if joined:
+                (folder / ".responder").write_text("a")
+            return 0
+        module.start_capture = start
+        with contextlib.redirect_stdout(io.StringIO()):
+            module.cmd_record(types.SimpleNamespace(purpose="Billing sync", name="slack-huddle", model=None))
+        return module, *given[0]
+
+    def test_records_a_call_until_it_ends(self):
+        module, folder, extra, meeting = self.recording("[12:00:01] Ted: hi\n")
+        self.assertEqual(extra, ["--end-with-call"])
+        self.assertEqual((meeting["purpose"], meeting["automatic"], "unnamed" in meeting), ("Billing sync", True, False))
+        self.assertIn("ended", json.loads((folder / "meeting.json").read_text()))
+        self.assertEqual(module.last_started(), folder)
+        # Back in the call within the minute.
+        second = self.recording("[12:00:09] Ted: hi\n")[1]
+        self.assertNotEqual(second, folder)
+        self.assertTrue(folder.exists() and second.exists())
+
+    def test_a_call_in_which_nothing_was_said_is_deleted(self):
+        module, folder, *_ = self.recording()
+        self.assertFalse(folder.exists())
+        self.assertIsNone(module.last_started())
+        self.assertTrue(self.recording(joined=True)[1].exists())
+        broken = self.recording(stopping=False)[1]
+        self.assertTrue(broken.exists())
+        self.assertNotIn("ended", json.loads((broken / "meeting.json").read_text()))
+
+    def test_only_automatic_meetings_are_deleted(self):
+        module = self.load()
+        self.assertFalse(module.discard_empty(self.dir))
+        (self.dir / "meeting.json").write_text('{"purpose": "p"}')
+        self.assertFalse(module.discard_empty(self.dir))
+        self.assertTrue(self.dir.exists())
+        self.assertTrue(module.discard_empty(self.dir / "gone"))
+
+    def test_joining_an_automatic_meeting_skips_what_nobody_heard(self):
+        module = self.attaching()
+        folder = self.attach(module, "a", "one")[0]
+        (folder / ".responder").unlink()
+        old = '{"type":"ask","text":"old"}\n'
+        (folder / "asks.txt").write_text(old)
+        self.attach(module, "b")
+        self.assertEqual(module.read_offset(folder / ".watch-offset"), len(old))
+        (folder / "asks.txt").write_text(old * 2)
+        self.attach(module, "c")  # takes over from a session that listened
+        self.assertEqual(module.read_offset(folder / ".watch-offset"), len(old))
+
     def test_leaving_an_attached_session_says_it_still_records(self):
         module = self.attaching()
         folder = self.attach(module, "a", "retention")[0]
