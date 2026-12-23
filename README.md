@@ -267,7 +267,7 @@ Speaker names come from the Slack huddle or Teams meeting window: while someone 
 
 You don't need headphones. Echo cancellation removes the call from the mic signal before transcription, and keeps your voice when you talk over it. It is the canceller from [WebRTC](https://webrtc.org), inside Otto, and compares the mic with the tapped call audio. So it removes only the call, not other sound the Mac plays, and a recording of the mic alone (`--sources mic`) has none. `--no-echo-cancel` turns it off.
 
-While you are muted in a Slack huddle, your mic is not transcribed, and neither the wake phrase nor the hotkey works. Otto reads this from the huddle's mute button, so it needs the Accessibility permission and Slack in English. When it can't read the button, it transcribes the mic. Teams is not followed yet.
+While you are muted in a Slack huddle, your mic is not transcribed, and neither the wake phrase nor the hotkey works. Otto reads this from the huddle's mute button, so it needs the Accessibility permission and Slack in English. When it can't read the button for 10 seconds, or another call app uses the mic too, it transcribes the mic. The mute button of Teams is not followed yet.
 
 As a backstop, meetcap also drops a mic line when most of its words match call speech from the same moment (`--keep-bleed` turns this off).
 

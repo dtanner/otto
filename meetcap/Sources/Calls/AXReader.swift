@@ -41,8 +41,9 @@ package struct AXReader {
 
     package init(pid: pid_t) {
         app = AXUIElementCreateApplication(pid)
-        // A busy app answers late; without a limit each call could block for 6 s.
-        AXUIElementSetMessagingTimeout(app, 1)
+        // A busy app answers late; without a limit each call could block for 6 s. A limit on an element covers only
+        // that one, and a limit on the system-wide element covers all.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
     }
 
     /// Chromium builds its web tree only when assistive technology asks. Returns whether it was already on.
@@ -80,10 +81,12 @@ package struct AXReader {
     }
 
     /// The first element under `root`, depth first, that `matches` accepts.
-    package func first(under root: AXUIElement, limit: Int = 20_000, where matches: (AXNode) -> Bool) -> AXUIElement? {
+    package func first(
+        under root: AXUIElement, limit: Int = 20_000, isCancelled: () -> Bool = { false }, where matches: (AXNode) -> Bool
+    ) -> AXUIElement? {
         var stack: [(AXUIElement, Int)] = [(root, 0)]
         var seen = 0
-        while let (element, depth) = stack.popLast(), seen < limit {
+        while let (element, depth) = stack.popLast(), seen < limit, !isCancelled() {
             guard let (node, children) = read(element, depth: depth) else { continue }
             if matches(node) { return element }
             seen += 1

@@ -93,6 +93,7 @@ final class TriggerRun {
                 await engine.line(isUser: line.source != .call, start: line.start, end: line.end, text: line.text)
             }
         }
+        mute?.whenMuted { time in Task { await engine.muted(at: time) } }
         // A bad shortcut is a config mistake and stops the start; a shortcut another app holds leaves the wake phrase.
         let shortcut = try Shortcut(config.hotkey)
         do {

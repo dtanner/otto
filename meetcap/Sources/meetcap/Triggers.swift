@@ -55,7 +55,7 @@ actor TriggerEngine {
         let id: Int
         let source: TriggerEvent.Source
         let from: Date
-        let until: Date
+        var until: Date
     }
 
     private let matcher: WakePhraseMatcher
@@ -66,6 +66,7 @@ actor TriggerEngine {
     private var armed: Armed?
     private var nextID = 0
     private var linesSinceNotes = 0
+    private var lastMute = Date.distantPast
 
     init(
         wakePhrases: [String], timeout: TimeInterval = 10, emit: @escaping @Sendable (TriggerEvent) throws -> Void,
@@ -79,7 +80,14 @@ actor TriggerEngine {
     }
 
     func hotkey(at time: Date) {
-        arm(.hotkey, from: time.addingTimeInterval(-Self.grace), now: time)
+        arm(.hotkey, from: time.addingTimeInterval(-Self.grace), asked: time, now: time)
+    }
+
+    /// The user muted in the call. What is said after unmuting is for the call, so only an instruction that began before
+    /// still counts.
+    func muted(at time: Date) {
+        lastMute = time
+        if let armed { self.armed?.until = min(armed.until, time) }
     }
 
     /// A finished line. `isUser` marks the mic, the only stream that can trigger anything.
@@ -91,7 +99,7 @@ actor TriggerEngine {
             if start <= armed.until {
                 let instruction = afterPhrase ?? text
                 // "Hey Otto" said after the key press: keep listening for the instruction.
-                guard Self.hasWords(instruction) else { return arm(armed.source, from: end, now: now) }
+                guard Self.hasWords(instruction) else { return arm(armed.source, from: end, asked: end, now: now) }
                 self.armed = nil
                 return send(TriggerEvent(.ask, source: armed.source, text: instruction, at: start))
             }
@@ -101,7 +109,7 @@ actor TriggerEngine {
         if Self.hasWords(afterPhrase) {
             send(TriggerEvent(.ask, source: .wake, text: afterPhrase, at: start))
         } else {
-            arm(.wake, from: end.addingTimeInterval(-Self.grace), now: now)
+            arm(.wake, from: end.addingTimeInterval(-Self.grace), asked: end, now: now)
         }
     }
 
@@ -112,10 +120,12 @@ actor TriggerEngine {
         send(TriggerEvent(.notes, at: time))
     }
 
-    private func arm(_ source: TriggerEvent.Source, from: Date, now: Date) {
+    /// `asked` is when the key was pressed or the phrase was said, which can be before a mute that is already known.
+    private func arm(_ source: TriggerEvent.Source, from: Date, asked: Date, now: Date) {
         nextID += 1
         let id = nextID
-        armed = Armed(id: id, source: source, from: from, until: now.addingTimeInterval(timeout))
+        let until = now.addingTimeInterval(timeout)
+        armed = Armed(id: id, source: source, from: from, until: lastMute >= asked ? min(until, lastMute) : until)
         cue(.listening)
         report("  (\(source.rawValue): listening for the instruction)")
         Task {

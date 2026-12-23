@@ -14,21 +14,31 @@ import Testing
     #expect(slack.isMuted(role: "AXStaticText", title: "Unmute microphone") == nil)
 }
 
-@Test func anUnreadableButtonStaysMutedOnlyForAMoment() {
-    let start = Date(timeIntervalSince1970: 1_000_000)
+private let start = Date(timeIntervalSince1970: 1_000_000)
+
+@Test func anUnreadableButtonStaysMutedOnlyForAWhile() {
     var state = MuteState()
-    func update(_ reading: Bool?, _ seconds: Double) -> Bool {
+    func update(_ reading: MuteState.Reading, _ seconds: Double) -> Bool {
         _ = state.update(reading, at: start.addingTimeInterval(seconds))
         return state.isMuted
     }
-    #expect(update(nil, 0) == false)
-    #expect(update(true, 1) == true)
-    #expect(update(nil, 2.5) == true)
-    #expect(update(true, 2.7) == true)
-    #expect(update(nil, 4.6) == true)
-    #expect(update(nil, 4.8) == false)
-    #expect(update(true, 5) == true)
-    #expect(update(false, 5.2) == false)
+    #expect(update(.unreadable, 0) == false)
+    #expect(update(.muted, 1) == true)
+    #expect(update(.unreadable, 10.9) == true)
+    #expect(update(.unreadable, 11) == false)
+    #expect(update(.muted, 12) == true)
+    #expect(update(.on, 12.2) == false)
+    #expect(update(.muted, 13) == true)
+    #expect(update(.noCall, 13.2) == false)
+}
+
+@Test func audioIsJudgedByWhenItWasHeard() {
+    var state = MuteState()
+    for (reading, seconds) in [(MuteState.Reading.on, 1.0), (.muted, 2), (.muted, 2.8), (.on, 3)] {
+        _ = state.update(reading, at: start.addingTimeInterval(seconds))
+    }
+    func wasMuted(_ seconds: Double) -> Bool { state.wasMuted(at: start.addingTimeInterval(seconds)) }
+    #expect([0.5, 1.9, 2, 2.7, 2.9, 4].map(wasMuted) == [false, false, true, true, false, false])
 }
 
 @Test func aMutedFrameIsSilenceOfTheSameLength() {
