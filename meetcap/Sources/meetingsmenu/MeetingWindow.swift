@@ -1,5 +1,5 @@
 // ABOUTME: The window of one meeting: its live transcript while it is recorded, and afterward its summary, transcript
-// ABOUTME: and notes. It ends the meeting, names speakers, and has a missing summary written.
+// ABOUTME: and notes. It ends the meeting, names speakers, has a missing summary written, and starts Claude sessions.
 
 import AppKit
 import WebKit
@@ -7,6 +7,7 @@ import WebKit
 final class MeetingWindow: NSWindowController, NSWindowDelegate {
     private static let page = NSToolbarItem.Identifier("page")
     private static let end = NSToolbarItem.Identifier("end")
+    private static let session = NSToolbarItem.Identifier("session")
     private static let copy = NSToolbarItem.Identifier("copy")
     private static let reveal = NSToolbarItem.Identifier("reveal")
     private static let frameName = "Meeting"
@@ -18,6 +19,12 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
     var onSummarize: (() -> Void)?
     /// Gets the speaker, such as "Speaker 2", and the name.
     var onRename: ((String, String) -> Void)?
+    /// Gets the folder for a Claude session about the meeting: a path, the name of a saved folder, or nil for none.
+    var onSession: ((String?) -> Void)?
+
+    private lazy var folders = FolderMenu(question: "Which folder should Claude work in?", verb: "Start Session") { [weak self] in
+        self?.onSession?($0)
+    }
 
     /// When the recording of a meeting began, nil if it isn't being recorded.
     private let recordingStart: (Meeting) -> Date?
@@ -263,8 +270,8 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
         guard let toolbar = window?.toolbar else { return }
         let index = toolbar.items.firstIndex { $0.itemIdentifier == Self.end }
         if recording, index == nil {
-            let copy = toolbar.items.firstIndex { $0.itemIdentifier == Self.copy } ?? toolbar.items.count
-            toolbar.insertItem(withItemIdentifier: Self.end, at: copy)
+            let next = toolbar.items.firstIndex { $0.itemIdentifier == Self.session } ?? toolbar.items.count
+            toolbar.insertItem(withItemIdentifier: Self.end, at: next)
         } else if !recording, let index {
             toolbar.removeItem(at: index)
         }
@@ -273,7 +280,7 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
 
 extension MeetingWindow: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.page, .flexibleSpace, Self.copy, Self.reveal]
+        [Self.page, .flexibleSpace, Self.session, Self.copy, Self.reveal]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -296,6 +303,13 @@ extension MeetingWindow: NSToolbarDelegate {
             ])
             item.label = "End Meeting"
             item.view = button
+        case Self.session:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.label = "Start Claude Session"
+            item.toolTip = "Start a Claude session about this meeting"
+            item.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: item.label)
+            item.menu.delegate = folders
+            return item
         case Self.copy: button(item, "Copy This Page", symbol: "doc.on.doc", #selector(copyPage))
         case Self.reveal: button(item, "Show in Finder", symbol: "folder", #selector(showInFinder))
         default: return nil

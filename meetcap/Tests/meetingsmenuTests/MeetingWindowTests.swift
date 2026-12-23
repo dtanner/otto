@@ -158,6 +158,24 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     #expect(!buttons().contains("End Meeting"))
 }
 
+@MainActor @Test func startsASessionInTheChosenFolder() throws {
+    let folder = try Folder()
+    for since in [Date(), nil] {
+        let controller = MeetingWindow(meeting: try folder.meeting(), recordingStart: { _ in since })
+        defer { controller.close() }
+        var picked: [String?] = []
+        controller.onSession = { picked.append($0) }
+        let item = controller.window?.toolbar?.items.first { $0.label == "Start Claude Session" } as? NSMenuToolbarItem
+        let menu = try #require(item?.menu)
+        let folders = try #require(menu.delegate as? FolderMenu)
+        folders.fill(menu, folders: ["Billing"], recent: [URL(fileURLWithPath: "/code/app")])
+        for title in ["No Folder", "Billing", "app"] {
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+        }
+        #expect(picked == [nil, "Billing", "/code/app"])
+    }
+}
+
 @MainActor @Test func copyingSaysSoAndKeepsTheClipboardWhenThereIsNothing() throws {
     let folder = try Folder()
     let clipboard = NSPasteboard.withUniqueName()
