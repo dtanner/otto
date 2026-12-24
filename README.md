@@ -20,7 +20,7 @@ Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://c
 brew install --cask dtanner/tap/otto
 ```
 
-This installs `Otto.app` and the `otto` command. If Homebrew refuses to load the cask from an untrusted tap, run `brew trust dtanner/tap` and install again. To upgrade later: `brew update && brew upgrade --cask otto`.
+This installs `Otto.app` and the `otto` command, and downloads the [speech models](#speech-models). If Homebrew refuses to load the cask from an untrusted tap, run `brew trust dtanner/tap` and install again. To upgrade later: `brew update && brew upgrade --cask otto`.
 
 ### First-time setup
 
@@ -28,9 +28,20 @@ Do this once, before a real meeting:
 
 1. Open Otto from Applications, so macOS asks its "downloaded from the Internet" question. A speech bubble appears in the menu bar: your [recent meetings](#the-meeting-window).
 2. Trust the meetings folder, so Claude Code doesn't ask about every new meeting: run `mkdir -p ~/Meetings && cd ~/Meetings && claude`, accept, and quit. If you set [`meetingsDir`](#settings), trust that folder instead.
-3. Run `otto start "setup"` and allow the [permissions](#permissions) macOS asks for. The first start also downloads about 1 GB of speech models into `~/Library/Application Support/FluidAudio/Models` and compiles them, which takes a few minutes; the terminal shows how far it got. Ctrl-C stops the download, and the next start fetches the models that are missing.
+3. Run `otto start "setup"` and allow the [permissions](#permissions) macOS asks for. If the [speech models](#speech-models) are not there yet, it waits for them.
 4. Say a few words, then type "end the meeting" to Claude. Your words should be in `transcript.txt` and a `summary.md` in the new folder under `~/Meetings`.
 5. Optional: run `otto skill install` to add [`/otto`](#from-a-claude-session-you-already-have) and [`/otto-recall`](#past-meetings) to Claude Code.
+
+### Speech models
+
+Otto transcribes on your Mac with about 1 GB of speech models, in `~/Library/Application Support/FluidAudio/Models`. They are downloaded by whichever of these comes first, and only what is missing or damaged is downloaded:
+
+- `brew install` and `brew upgrade`, as their last step. If the download fails, Otto is installed all the same
+- Opening Otto. The menu shows the progress, or **Download Speech Models** if it failed
+- `otto download-models`, which also checks the models that are there
+- Starting a meeting. Ctrl-C stops the download, and the next start goes on with it
+
+A new version of Otto may need other models. Models it no longer uses stay, because other apps can share the folder. Otto 0.8 and earlier used `sortformer` (235 MB), which you can delete if no other app needs it.
 
 ### Permissions
 
@@ -243,7 +254,7 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 - **None of your own lines.** Check that you are not muted in the Slack huddle; the log says when Otto found you muted. Check the default input device in System Settings > Sound. If the Mac switches audio devices mid-meeting, the mic restarts by itself within a few seconds and the log says so
 - **Your lines repeat what others said.** Echo cancellation is not working with this mic and speakers. From a checkout, `just echo-check` measures it; please open an issue with its output
 - **Speakers have no names.** Keep the huddle or meeting open in its own window. Names need several turns of speech before they are written. Teams names are read only when Teams is in English
-- **All call lines say `Call:`.** The model that tells speakers apart (190 MB) was not there in time; `meetcap.log` says why. After 90 seconds the meeting is recorded without it while the download goes on. Later meetings have speakers once a download has finished; one that is cut off by the end of a meeting starts over. If the log says that the model does not load, delete `~/Library/Application Support/FluidAudio/Models/nemotron-3-diarization` to download it again
+- **All call lines say `Call:`.** The model that tells speakers apart (190 MB) was not there in time; `meetcap.log` says why. After 90 seconds the meeting is recorded without it while the download goes on. Later meetings have speakers once a download has finished; one that is cut off by the end of a meeting starts over. If the log says that the model does not load, run `otto download-models`, which downloads a damaged one again
 - **Two people share a number.** Diarization holds at most 8 speakers on the call, and can take two similar voices for one
 - **macOS keeps asking for a permission that is already on.** The entry was saved for a differently signed build, and switching it off and on does not replace it. For Accessibility, run `tccutil reset Accessibility com.dantanner.meetcap`, then start again and allow it
 - **A call was not recorded automatically.** The line under **Record Calls Automatically** in the menu says why, if Otto noticed the call. `meetcap calls --watch 60` during a call shows what it sees; your terminal needs the Accessibility permission for that

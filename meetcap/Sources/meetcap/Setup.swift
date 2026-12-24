@@ -19,8 +19,11 @@ final class SetupProgress: Sendable {
         var ticker: Task<Void, Never>?
     }
 
+    private let show: @Sendable (String) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let baseline = SetupProgress.folderSize()
+
+    init(show: @escaping @Sendable (String) -> Void = { report("[setup] \($0)") }) { self.show = show }
 
     /// For every FluidAudio loader's `progressHandler`.
     var handler: ProgressHandler {
@@ -39,21 +42,34 @@ final class SetupProgress: Sendable {
                 state.withLock { $0.modelStart = $0.modelStart ?? size }
             }
             guard first else { return }
-            report("[setup] downloading speech models, about 1 GB on a first run. This takes a few minutes")
-            let ticker = Task.detached { [self] in
-                while !Task.isCancelled {
-                    tick()
-                    try? await Task.sleep(for: .seconds(1))
-                }
-            }
-            state.withLock { $0.ticker = ticker }
+            show("downloading speech models, about 1 GB on a first run. This takes a few minutes")
+            startCounting()
         case .compiling(let name) where !name.isEmpty:
             // Loading compiles every time, in well under a second; only the first load after a large download is slow.
             guard let start = state.withLock({ state in defer { state.modelStart = nil }; return state.modelStart })
             else { return }
-            if Self.folderSize() - start > 20_000_000 { report("[setup] compiling the speech models") }
+            if Self.folderSize() - start > 20_000_000 { show("compiling the speech models") }
         default:
             break
+        }
+    }
+
+    /// Another Otto is downloading or loading a model that this one needs too.
+    func waiting() {
+        show("waiting for another Otto that is getting the speech models ready")
+        startCounting()
+    }
+
+    private func startCounting() {
+        let ticker = Task.detached { [self] in
+            while !Task.isCancelled {
+                tick()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        state.withLock { state in
+            state.ticker?.cancel()
+            state.ticker = ticker
         }
     }
 
@@ -63,7 +79,7 @@ final class SetupProgress: Sendable {
             defer { state.shownMB = mb }
             return mb != state.shownMB
         }
-        if changed { report("[setup] downloaded \(mb) MB") }
+        if changed { show("downloaded \(mb) MB") }
     }
 
     /// Call once every model is loaded.
