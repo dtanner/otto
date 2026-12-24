@@ -313,3 +313,14 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     _ = view.textView(view.text, clickedOnLink: "Speaker 2", at: 0)
     #expect(asked == ["Speaker 2"])
 }
+
+@Test func saysWhetherTheOthersWereTold() throws {
+    let folder = try Folder()
+    let status = { try folder.meeting().status(recordingSince: Date()) }
+    #expect(try !status().contains("told"))
+    try folder.write("notice.json", #"{"told": false}"#)
+    #expect(try status().hasSuffix("the others were not told"))
+    try folder.write("notice.json", #"{"told": true}"#)
+    #expect(try status().hasSuffix("the others were told"))
+    #expect(try !folder.meeting().status(recordingSince: nil).contains("told"))
+}

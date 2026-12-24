@@ -21,9 +21,19 @@ struct Meeting: Equatable {
     /// Whether a Claude session took part, which writes the summary when the meeting ends.
     var hasSession: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(".responder").path) }
 
+    /// Whether the others in the call were told that it is transcribed. Nil if meetcap saw nobody to tell, or need not.
+    var othersTold: Bool? {
+        struct Notice: Decodable { var told: Bool }
+        let data = try? Data(contentsOf: folder.appendingPathComponent("notice.json"))
+        return data.flatMap { try? JSONDecoder().decode(Notice.self, from: $0) }?.told
+    }
+
     /// The line under the window's title. `recordingSince` is nil once the meeting is over.
     func status(recordingSince: Date?, now: Date = Date()) -> String {
-        if let recordingSince { return "Recording for \(RecordingIcon.label(since: recordingSince, now: now))" }
+        if let recordingSince {
+            let told = othersTold.map { $0 ? " · the others were told" : " · the others were not told" } ?? ""
+            return "Recording for \(RecordingIcon.label(since: recordingSince, now: now))\(told)"
+        }
         guard let ended, ended >= start else { return start.formatted(date: .abbreviated, time: .shortened) }
         let range = DateIntervalFormatter()
         range.dateStyle = .medium

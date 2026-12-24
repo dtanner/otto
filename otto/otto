@@ -7,6 +7,7 @@
   otto open [--folder NAME_OR_PATH]  the same in a new terminal tab (used by the menu bar app)
   otto folder add NAME PATH          save a folder you often have meetings about
   otto folder remove NAME            forget it; the folder itself and its meetings stay
+  otto notice on | off               whether to tell the others in a call that it is transcribed
   otto attach ["purpose"]            make the Claude session this runs in the meeting's session, starting a meeting if
                                      there is none (used by the /otto skill)
   otto skill install                 add the /otto and /otto-recall skills to Claude Code
@@ -428,8 +429,8 @@ def chosen_folder(args, config):
     return path, name
 
 
-def edit_folders(edit):
-    """Rewrites the saved folders in the config file. Everything else in it stays, unknown keys included, and a file
+def edit_config(edit):
+    """Has `edit` change the settings in the config file. Everything else in it stays, unknown keys included, and a file
     meetcap rejects is never written over."""
     if not CONFIG.exists():
         load_config()  # meetcap moves the config folder of versions before 0.6.0 into place
@@ -438,7 +439,7 @@ def edit_folders(edit):
     if path.exists():
         load_config(path)
         root = json.loads(path.read_text())
-    root["folders"] = edit(root.get("folders") or [])
+    edit(root)
     replace_json(path, root, check=load_config)
 
 
@@ -478,8 +479,15 @@ def cmd_folder(args):
             die(f"no saved folder \"{args.name}\"")
         return kept
 
-    edit_folders(add if args.action == "add" else remove)
+    change = add if args.action == "add" else remove
+    edit_config(lambda root: root.update(folders=change(root.get("folders") or [])))
     print(f"saved {name}" if args.action == "add" else f"removed {args.name}")
+
+
+def cmd_notice(args):
+    edit_config(lambda root: root.update(callNotice=args.state == "on"))
+    print("Otto tells the others in a call that it is transcribing" if args.state == "on" else
+          "Otto doesn't tell the others in a call that it is transcribing")
 
 
 def session_rules(otto, meetings):
@@ -1906,6 +1914,7 @@ def main():
     p.add_argument("name")
     p.add_argument("path")
     actions.add_parser("remove").add_argument("name")
+    sub.add_parser("notice").add_argument("state", choices=["on", "off"])
     p = sub.add_parser("attach")
     p.add_argument("purpose", nargs="?")
     p.add_argument("--cwd", help="the directory the Claude session was started in")

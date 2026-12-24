@@ -42,6 +42,16 @@ enum StartMeeting {
         return config?.showMeetingWindow ?? true
     }
 
+    /// Whether to tell the others in a call that it is transcribed, nil until the user was asked, and with which text.
+    /// Nil altogether if the file can't be read.
+    static func notice(in file: URL = configFile) -> (isOn: Bool?, text: String)? {
+        struct Config: Decodable { var callNotice: Bool?, callNoticeText: String? }
+        guard FileManager.default.fileExists(atPath: file.path) else { return (nil, standardNotice) }
+        guard let data = try? Data(contentsOf: file), let config = try? JSONDecoder().decode(Config.self, from: data)
+        else { return nil }
+        return (config.callNotice, config.callNoticeText ?? standardNotice)
+    }
+
     /// The apps whose calls Otto knows, as in meetcap's Config.
     static func callApps(in file: URL = configFile) -> [String] {
         struct Config: Decodable { var callApps: [String]? }

@@ -14,7 +14,7 @@ Checked on December 24, 2026, against each company's own pages, listed under [So
 | How long they are kept | Transcripts for 7 days by default, then [deleted when you next start or stop a meeting](../README.md#what-is-kept). Summaries and notes until you delete them. Claude Code keeps what Claude read for 30 days by default | Indefinitely by default. Transcripts can be deleted automatically | Until you delete them or close the account. Workspace admins can set rules |
 | Which AI reads the transcript | Claude, through your own Claude Code, and only in meetings where you use it | Providers such as OpenAI and Anthropic | See the subprocessors in its trust center |
 | Training AI models | Otto collects nothing. What Claude gets falls under your [Claude plan and settings](https://code.claude.com/docs/en/data-usage) | Anonymized data, by default on Basic and Business, with an opt-out. Off by default on Enterprise | Never, on any plan |
-| Telling the others in the call | You tell them yourself | Can post a chat message in Zoom, Teams and Slack huddles, and show a badge on your video | Can post a chat message in Teams, Zoom and Google Meet. Off by default |
+| Telling the others in the call | Can post a chat message in Slack huddles. In Teams it reminds you to say it | Can post a chat message in Zoom, Teams and Slack huddles, and show a badge on your video | Can post a chat message in Teams, Zoom and Google Meet. Off by default |
 | Certifications | None | SOC 2 Type II | ISO 27001, SOC 2 Type II |
 | Source code | [Open](https://github.com/dtanner/otto), MIT license | Not published, as far as we found | Not published, as far as we found |
 

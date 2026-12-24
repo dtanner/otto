@@ -103,7 +103,7 @@ struct Pipeline {
 @MainActor
 func listen(
     _ options: ListenOptions, sources: Set<String>, callApps: [String], callSpeaker: String, dropBleed: Bool,
-    diarize: Bool?, names: Bool, triggers: Config?, endWithCall: Bool, input: URL?, pidFile: URL?
+    diarize: Bool?, names: Bool, triggers: Config?, endWithCall: Bool, notice: CallNotice?, input: URL?, pidFile: URL?
 ) async throws {
     let loadStart = Date()
     // `meetcap-app.sh start` takes this pid to stop a start that is interrupted while the models download.
@@ -139,6 +139,8 @@ func listen(
     }
 
     var pipelines: [Pipeline] = []
+    var reader: HuddleReader?
+    defer { reader?.stop() }  // after the notice, which reads the same window
     // The canceller compares the mic with the call, so it needs both.
     let canceller = options.echoCancel && input == nil && sources == ["mic", "call"] ? try EchoCanceller() : nil
     let callCapture = CallCapture(apps: callApps, meter: options.meter)
@@ -194,15 +196,12 @@ func listen(
                 let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
                 namer = SpeakerNamer(file: file)
             }
-            let reader = namer.map { HuddleReader(namer: $0) }
+            reader = namer.map { HuddleReader(namer: $0) }
             let listener = try await makeListener(speaker: callSpeaker, source: .call, diarizer: diarizer, namer: namer)
             var frames = callFrames ?? callCapture.start()
             reader?.start()
             if let diarizer { frames = diarizer.feeding(frames) }
-            pipelines.append(Pipeline(listener: listener, frames: frames, stop: {
-                callCapture.stop()
-                reader?.stop()
-            }))
+            pipelines.append(Pipeline(listener: listener, frames: frames, stop: { callCapture.stop() }))
         }
     }
     setup.finish()
@@ -232,6 +231,7 @@ func listen(
         for (pipeline, task) in zip(pipelines, tasks) {
             if let stop = pipeline.stop { stop() } else { task.cancel() }
         }
+        notice?.stop()
     }
     var endedHere = false
     let endMeeting: @MainActor (String) -> Void = { reason in
@@ -242,6 +242,7 @@ func listen(
         FileManager.default.createFile(atPath: folder.appendingPathComponent(".stopping").path, contents: nil)
         endStreams()
     }
+    notice?.start()
     reminders?.start { endMeeting("chosen in the reminder") }
     defer { reminders?.stop() }
     let callEnd = endWithCall ? Task {
@@ -273,6 +274,7 @@ func listen(
             await pipeline.listener.speaker, latencies.count, pick(0.5), pick(0.9), latencies.last!
         ))
     }
+    await notice?.stopped(within: 7)
     interrupts.stop()
 }
 
@@ -347,12 +349,16 @@ func run(_ command: String, _ args: [String]) async throws {
         guard !sources.isEmpty, sources.isSubset(of: ["mic", "call"]) else { fail("bad --sources; use mic, call or mic,call") }
         let callApps = option("--call-apps", in: args).map { $0.split(separator: ",").map(String.init) } ?? config.callApps
         let triggers = input == nil ? sources.contains("mic") && !args.contains("--no-triggers") : args.contains("--triggers")
+        let notice = input == nil && sources.contains("call") ? CallNotice(
+            config: config, callApps: callApps, folder: options.output.deletingLastPathComponent(),
+            evenAlone: args.contains("--test-notice-alone"),  // not in the usage text either
+            settings: { [file = option("--config", in: args).map { URL(fileURLWithPath: $0) } ?? Config.url] in try? Config.load(from: file) }) : nil
         try await listen(
             options, sources: sources, callApps: callApps, callSpeaker: option("--call-speaker", in: args) ?? "Call",
             dropBleed: !args.contains("--keep-bleed"),
             diarize: args.contains("--no-diarize") ? false : args.contains("--diarize") ? true : nil,
             names: !args.contains("--no-names"), triggers: triggers ? config : nil,
-            endWithCall: args.contains("--end-with-call"), input: input, pidFile: pidFile)
+            endWithCall: args.contains("--end-with-call"), notice: notice, input: input, pidFile: pidFile)
     default:
         fail(usage)
     }

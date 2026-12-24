@@ -1,3 +1,4 @@
+import Calls
 import Foundation
 
 /// `~/.config/otto/config.json`. Every key is optional; a missing file means all defaults.
@@ -18,6 +19,9 @@ struct Config: Codable, Equatable {
     var hotkey = "ctrl+opt+o"
     /// Bundle IDs (helpers included) or executable names of the call apps.
     var callApps = ["com.microsoft.teams2", slackBundleID]
+    /// Whether to tell the others in a call that it is transcribed. Nil until the user was asked, and nothing is sent.
+    var callNotice: Bool?
+    var callNoticeText = standardNotice
     /// Minutes between notes ticks; 0 turns them off.
     var notesIntervalMinutes = 10.0
     /// Reminders that ask whether to end the meeting; 0 turns one off. Minutes after the call app let go of the mic,
@@ -71,6 +75,8 @@ struct Config: Codable, Equatable {
         wakePhrases = try value(.wakePhrases, d.wakePhrases)
         hotkey = try value(.hotkey, d.hotkey)
         callApps = try value(.callApps, d.callApps)
+        callNotice = try c.decodeIfPresent(Bool.self, forKey: .callNotice)
+        callNoticeText = try value(.callNoticeText, d.callNoticeText)
         notesIntervalMinutes = try value(.notesIntervalMinutes, d.notesIntervalMinutes)
         callEndedReminderMinutes = try value(.callEndedReminderMinutes, d.callEndedReminderMinutes)
         quietReminderMinutes = try value(.quietReminderMinutes, d.quietReminderMinutes)
@@ -96,6 +102,8 @@ struct Config: Codable, Equatable {
         guard !config.userName.trimmingCharacters(in: .whitespaces).isEmpty,
               config.userName.rangeOfCharacter(from: CharacterSet(charactersIn: ":").union(.newlines)) == nil
         else { throw MeetcapError("\(url.path): userName is empty or has a colon or line break") }
+        guard config.callNoticeText.contains(where: \.isLetter)
+        else { throw MeetcapError("\(url.path): callNoticeText has no words; set callNotice to false to send none") }
         guard config.notesIntervalMinutes >= 0 else { throw MeetcapError("\(url.path): notesIntervalMinutes is negative") }
         guard min(config.callEndedReminderMinutes, config.quietReminderMinutes, config.longMeetingReminderHours) >= 0
         else { throw MeetcapError("\(url.path): a reminder time is negative") }
