@@ -43,20 +43,19 @@ struct Meeting: Equatable {
         if hasSummary { return .written }
         if isWriting { return .beingWritten }
         if !Meeting.hasText(transcript) { return .nothingSaid }
-        return sessionIsEnding(now: now) ? .beingWritten : .missing
+        return hasEnded(within: 180, of: now) && hasSession ? .beingWritten : .missing
     }
 
-    /// Whether the meeting's Claude session may still be handling the end of the meeting.
-    private func sessionIsEnding(now: Date) -> Bool {
-        guard hasSession, let ended else { return false }
-        return now.timeIntervalSince(ended) < 180
+    private func hasEnded(within seconds: TimeInterval, of now: Date) -> Bool {
+        ended.map { now.timeIntervalSince($0) < seconds } ?? false
     }
 
     /// Whether a Claude session or `otto` still works in the folder of a meeting that is over: one listens or writes the
-    /// summary now, or a session has just been told that the meeting ended.
+    /// summary now, or the meeting's session may still be busy with its end. That session holds no lock while it writes, so
+    /// a summary that is slow to come gets 15 minutes.
     func isInUse(now: Date = Date()) -> Bool {
         if [".watch-lock", ".summary-lock"].contains(where: { Meeting.isLocked(folder.appendingPathComponent($0)) }) { return true }
-        return !hasSummary && sessionIsEnding(now: now)
+        return hasSession && !hasSummary && hasEnded(within: Meeting.hasText(transcript) ? 900 : 180, of: now)
     }
 
     /// Whether another process holds the lock that `otto` takes on this file.
@@ -124,11 +123,27 @@ struct Meeting: Equatable {
 
     /// Moves the meeting to the Trash with everything in it, so that it can be put back.
     func delete(trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
+        let root = folder.deletingLastPathComponent()
+        try keepSessionMarks(in: root)
         try trash(folder)
         // `otto` takes the meeting named here for the last one, and would look for its files.
-        let current = folder.deletingLastPathComponent().appendingPathComponent(".current")
+        let current = root.appendingPathComponent(".current")
         let last = (try? String(contentsOf: current, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let last, URL(fileURLWithPath: last).lastPathComponent == id { try? FileManager.default.removeItem(at: current) }
+    }
+
+    /// Copies the empty files that name the sessions attached to this meeting, with their dates. By them `otto` tells such
+    /// a session that its meeting was deleted, instead of answering from another one.
+    private func keepSessionMarks(in root: URL) throws {
+        let files = FileManager.default
+        for name in try files.contentsOfDirectory(atPath: folder.path) where name.hasPrefix(".attached-") {
+            let mark = folder.appendingPathComponent(name), kept = root.appendingPathComponent(name)
+            if let old = Meeting.modified(kept) {
+                guard let date = Meeting.modified(mark), date > old else { continue }
+                try files.removeItem(at: kept)
+            }
+            try files.copyItem(at: mark, to: kept)
+        }
     }
 
     static func hasText(_ file: URL) -> Bool {

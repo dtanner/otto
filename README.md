@@ -169,7 +169,7 @@ The terminal button starts a Claude session about the meeting, in your [terminal
 - **While recording,** the session joins the meeting as [`/otto`](#from-a-claude-session-you-already-have) does: it answers "Hey Otto", takes notes and writes the summary. If the meeting already has a session, the new one takes over
 - **Afterward,** it is an ordinary session for follow-up work, with your usual model and permissions. It can read the meeting's files, and doesn't change them unless you ask
 
-The trash button moves the meeting to the Trash, after asking. It is off while the meeting is recorded or its summary is being written. Recaps that quote the meeting, the status of its items in `.otto/items.json`, and Claude Code's [own record](#what-is-kept) of what Claude read are not deleted.
+The trash button moves the meeting to the Trash, after asking. It is off while the meeting is recorded or its summary is being written, and for up to 15 minutes after the end if Claude hasn't written the summary. Recaps that quote the meeting, the status of its items in `.otto/items.json`, and Claude Code's [own record](#what-is-kept) of what Claude read are not deleted.
 
 The menu bar lists the 10 most recent meetings. Pick one to open its window, which can copy the page or show its file in Finder. **Open Meetings Folder** has the older ones. A transcript is gone [after 7 days](#what-is-kept), and so is a meeting's place in the list if it has no summary by then.
 

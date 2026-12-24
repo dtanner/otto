@@ -197,6 +197,16 @@ class QueryTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_otto("search", "x", "--in", "email")
 
+    def test_last_is_the_newest_left_after_a_deletion(self):
+        self.meeting(self.now - timedelta(days=2), "older")
+        newest = self.meeting(self.now - timedelta(days=1), "newer")
+        with unittest.mock.patch.dict(os.environ):
+            for name in ("MEET_DIR", "OTTO_SESSION", "CLAUDE_CODE_SESSION_ID"):
+                os.environ.pop(name, None)
+            self.assertEqual(self.m.find_meeting("last", self.config), newest)
+            with self.assertRaises(SystemExit):
+                self.m.find_meeting("current", self.config)
+
     def test_show(self):
         transcript = "[19:33:00] Dan: before\n[19:34:10] Dan: during\n[19:40:59] Dan: end\n[19:41:00] Dan: after\n"
         folder = self.meeting(datetime(2026, 12, 15, 19, 30), "billing-sync", {"transcript.txt": transcript,

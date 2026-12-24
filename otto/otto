@@ -98,11 +98,16 @@ def current():
     """The meeting this command is about: the session's own folder, else the one it attached to last, else the last
     one started."""
     if os.environ.get("MEET_DIR"):
-        return Path(os.environ["MEET_DIR"])
+        own = Path(os.environ["MEET_DIR"])
+        return own if own.is_dir() else die(f"this session's meeting was deleted: {own}")
     if me := session_id():
-        marks = [(m.stat().st_mtime, m.parent) for m in root().glob(f"*/{attached_mark(me)}")]
+        marks = [(m.stat().st_mtime_ns, 1, m.parent) for m in root().glob(f"*/{attached_mark(me)}")]
+        deleted = root() / attached_mark(me)  # the meeting window leaves this; a meeting put back goes before it
+        if deleted.exists():
+            marks.append((deleted.stat().st_mtime_ns, 0, None))
         if marks:
-            return max(marks)[1]
+            folder = max(marks)[2]
+            return folder or die("this session's meeting was deleted; type /otto to join or start another")
     folder = last_started()
     if not folder:
         die("no meeting yet; run: otto start \"purpose\"")
@@ -652,6 +657,9 @@ def has_summary(folder):
 
 def finish(folder, config, meeting):
     """Ends a meeting whose Claude session is gone: stops capture, then one more Claude run writes the summary."""
+    if not folder.is_dir():
+        print("otto: the meeting was deleted")
+        return
     if capture_running(folder):
         stop_capture(folder, config)
     if has_summary(folder):
@@ -1261,9 +1269,14 @@ def cmd_search(args):
 
 def find_meeting(ref, config):
     """A meeting by `last`, its path, its folder name, or a part of its folder name or title that only it has."""
-    if ref in ("last", "current"):
-        return current()
     folders = meeting_folders()
+    if ref in ("last", "current"):
+        try:
+            return current()
+        except SystemExit:
+            if ref == "last" and folders:  # the one that was last is deleted
+                return folders[-1]
+            raise
     path = Path(ref).expanduser()
     if "/" in ref and (path / "meeting.json").is_file():
         return path

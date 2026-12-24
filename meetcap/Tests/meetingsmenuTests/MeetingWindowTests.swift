@@ -207,6 +207,23 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     try folder.write("meeting.json", #"{"ended": "\#(ISO8601DateFormatter().string(from: ended))"}"#)
     #expect(try folder.meeting().isInUse(now: ended + 60))
     #expect(try !folder.meeting().isInUse(now: ended + 200))
+    try folder.write("transcript.txt", spoken)
+    #expect(try folder.meeting().isInUse(now: ended + 800))
+    #expect(try !folder.meeting().isInUse(now: ended + 1000))
+}
+
+@Test func deletingAMeetingKeepsTheMarksOfItsSessions() throws {
+    let folder = try Folder([".attached-a": "", ".attached-b": ""])
+    let kept = { (name: String) in folder.root.appendingPathComponent(name) }
+    let date = { (file: URL) in try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date }
+    // Session b was attached to a meeting deleted before, and later than to this one.
+    try "".write(to: kept(".attached-b"), atomically: true, encoding: .utf8)
+    let later = Date(timeIntervalSinceNow: 1000)
+    try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: kept(".attached-b").path)
+    let before = try date(kept(".attached-b"))
+    try folder.meeting().delete { _ in }
+    #expect(try date(kept(".attached-a")) == date(folder.url.appendingPathComponent(".attached-a")))
+    #expect(try date(kept(".attached-b")) == before)
 }
 
 @Test func deletingTheLastMeetingForgetsIt() throws {
