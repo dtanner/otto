@@ -162,7 +162,7 @@ No bot joins the call, so nobody else can see that Otto is transcribing it. Otto
 
 > I'm using Otto to transcribe this call locally on my Mac. It doesn't save the audio, but the transcript might be sent to Claude or other AI tools. Let me know if you'd rather I didn't.
 
-The menu bar app shows and explains this before the first one is sent. After that it is posted once in each huddle, whether you or Otto started the meeting. **Tell Others in Calls** in the menu, or `otto notice on` and `otto notice off`, turns it on and off, and [`callNoticeText`](#settings) changes the text, which should be plain, without emoji codes or lists. If you end the meeting while the others are still in the huddle, Otto posts "Transcription has been turned off."
+The menu bar app shows and explains this before the first one is sent. After that it is posted once in each huddle, also if you leave it and come back, whether you or Otto started the meeting. **Tell Others in Calls** in the menu, or `otto notice on` and `otto notice off`, turns it on and off, and [`callNoticeText`](#settings) changes the text, which should be plain, without emoji codes or lists. If you end the meeting while the others are still in the huddle, Otto posts "Transcription has been turned off."
 
 - This informs people. It doesn't ask for or record their consent, and transcription doesn't wait for it. Whether you need consent, and getting it, is up to you
 - In Teams, and when Otto can't post in Slack, a notification asks you to say it out loud

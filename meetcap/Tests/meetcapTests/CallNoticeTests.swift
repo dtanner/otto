@@ -76,10 +76,11 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 @Test func noticesAnotherCall() {
     var change = CallChange()
     var now = start
-    func update(_ inCall: Bool, _ title: String?) -> Bool {
+    func update(apps: Set<String>, _ title: String?) -> Bool {
         now += 2
-        return change.update(inCall: inCall, title: title, at: now)
+        return change.update(apps: apps, title: title, at: now)
     }
+    func update(_ inCall: Bool, _ title: String?) -> Bool { update(apps: inCall ? ["slack"] : [], title) }
     #expect(!update(false, nil))
     #expect(!update(true, nil))
     #expect(!update(true, "billing"))
@@ -90,6 +91,24 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(!update(true, "ops"))
     #expect([update(false, nil), update(false, nil), update(false, nil)].filter(\.self).count == 1)
     #expect(!update(true, "billing"))
+
+    // A Teams meeting begins before the huddle is over.
+    #expect(update(apps: ["slack", "teams"], nil))
+    #expect(!update(apps: ["slack", "teams"], nil))
+    #expect(update(apps: ["teams"], nil))
+}
+
+@Test func remembersToldThreadsAcrossMeetings() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var threads = ToldThreads(file: file)
+    #expect(threads.ids.isEmpty)
+    for number in 0...ToldThreads.limit { threads.add("thread \(number)") }
+    threads.add("thread 7")
+    #expect(ToldThreads(file: file).ids.count == ToldThreads.limit)
+    #expect(ToldThreads(file: file).ids.last == "thread 7")
+    threads.remove("thread 7")
+    #expect(!ToldThreads(file: file).ids.contains("thread 7"))
 }
 
 @Test func readsTheNoticeSettings() throws {

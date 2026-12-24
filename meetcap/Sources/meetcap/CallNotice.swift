@@ -66,17 +66,42 @@ struct NoticeRules {
 /// Notices when the user went from one call to another while the meeting goes on.
 struct CallChange {
     private var hold = MicHold()
-    private var wasInCall = false
+    private var apps: Set<String> = []
     private var title: String?
 
-    /// `title` is nil when no window tells it, which is no change.
-    mutating func update(inCall: Bool, title: String?, at now: Date) -> Bool {
-        let isInCall = hold.update(isHeld: inCall, at: now) != nil
+    /// `apps` are the call apps that use the mic. `title` is nil when no window tells it, which is no change.
+    mutating func update(apps: Set<String>, title: String?, at now: Date) -> Bool {
+        let wasInCall = !self.apps.isEmpty
+        guard hold.update(isHeld: !apps.isEmpty, at: now) != nil else {
+            (self.apps, self.title) = ([], nil)
+            return wasInCall
+        }
         let hasMoved = title != nil && self.title != nil && title != self.title
-        let isOther = wasInCall && (!isInCall || hasMoved)
-        wasInCall = isInCall
-        self.title = isInCall ? title ?? self.title : nil
+        let isOther = wasInCall && (hasMoved || !apps.isEmpty && apps != self.apps)
+        if !apps.isEmpty { self.apps = apps }
+        self.title = title ?? self.title
         return isOther
+    }
+}
+
+/// The threads that were told, in a file next to the meetings: leaving a huddle and coming back can start another meeting,
+/// and the others need not be told again. One that was told that transcription is off is forgotten.
+struct ToldThreads {
+    static let limit = 50
+    let file: URL
+    private(set) var ids: [String]
+
+    init(file: URL) {
+        self.file = file
+        ids = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? []
+    }
+
+    mutating func add(_ id: String) { save(ids.filter { $0 != id } + [id]) }
+    mutating func remove(_ id: String) { save(ids.filter { $0 != id }) }
+
+    private mutating func save(_ all: [String]) {
+        ids = all.suffix(Self.limit)
+        try? JSONEncoder().encode(ids).write(to: file, options: .atomic)
     }
 }
 
@@ -93,6 +118,7 @@ final class CallNotice: @unchecked Sendable {
     private let file: URL
     private let queue = DispatchQueue(label: "meetcap.notice")
     private let isStopped = OSAllocatedUnfairLock(initialState: false)
+    private let isDone = OSAllocatedUnfairLock(initialState: false)
 
     // Accessed only on `queue`.
     private var timer: DispatchSourceTimer?
@@ -101,14 +127,16 @@ final class CallNotice: @unchecked Sendable {
     private var change = CallChange()
     private var config: Config
     private var told: Bool?
-    /// The threads the notice was posted in. Coming back to a huddle doesn't post it again.
-    private var threads: Set<String> = []
+    private var threads: ToldThreads
+    /// Threads that may not have got it.
+    private var unclear: Set<String> = []
 
     /// `settings` reads the config file again, since the user may answer whether to send the notice during the meeting.
     /// `evenAlone` posts with nobody else in the call, to test it.
     init(config: Config, callApps: [String], folder: URL, evenAlone: Bool, settings: @escaping @Sendable () -> Config?) {
         (self.config, self.callApps, self.evenAlone, self.settings) = (config, callApps, evenAlone, settings)
         file = folder.appendingPathComponent("notice.json")
+        threads = ToldThreads(file: folder.deletingLastPathComponent().appendingPathComponent(".notices.json"))
     }
 
     func start() {
@@ -127,18 +155,20 @@ final class CallNotice: @unchecked Sendable {
         isStopped.withLock { $0 = true }
         let deadline = Date().addingTimeInterval(5)
         queue.async { [self] in
+            defer { isDone.withLock { $0 = true } }
             guard timer != nil else { return }
             timer?.cancel()
             timer = nil
             config = settings() ?? config
-            if rules.isSent, config.callNotice == true { sayItIsOff(by: deadline) }
+            if told == true, config.callNotice == true { sayItIsOff(by: deadline) }
             huddle.close()
         }
     }
 
-    /// Returns once `stop` is done.
-    func stopped() async {
-        await withCheckedContinuation { done in queue.async { done.resume() } }
+    /// Returns once `stop` is done, or after `seconds`: a Slack that doesn't answer must not hold up the end of a meeting.
+    func stopped(within seconds: TimeInterval) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !isDone.withLock({ $0 }), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func poll() {
@@ -146,7 +176,7 @@ final class CallNotice: @unchecked Sendable {
         let holding = appsHoldingMic(callApps)
         var title: String?
         if isInSlack(holding), case .call(let name) = SlackCalls().state(windowTitles: titlesOfWindows(of: slackBundleID)) { title = name }
-        if change.update(inCall: !holding.isEmpty, title: title, at: Date()) {
+        if change.update(apps: holding, title: title, at: Date()) {
             rules = NoticeRules()
             record(told: nil)
         }
@@ -162,11 +192,14 @@ final class CallNotice: @unchecked Sendable {
             record(told: false)
             askUser()
         case .post:
-            let result = post(config.callNoticeText, by: Date().addingTimeInterval(15), isCancelled: { [isStopped] in isStopped.withLock { $0 } },
-                              isWanted: { !threads.contains($0) })
+            let (result, thread) = post(
+                config.callNoticeText, by: Date().addingTimeInterval(15), isCancelled: { [isStopped] in isStopped.withLock { $0 } },
+                isWanted: { !threads.ids.contains($0) })
+            if let thread, result == .sent || result == .unclear { threads.add(thread) }
+            if let thread, result == .unclear { unclear.insert(thread) }
             rules.tried(result, at: Date())
             report("[notice: \(result == .sent ? "posted in the huddle's thread" : "not posted (\(result))")]")
-            if rules.isSent { record(told: true) }
+            if rules.isSent { record(told: thread.map { !unclear.contains($0) } ?? false) }
         }
     }
 
@@ -185,21 +218,18 @@ final class CallNotice: @unchecked Sendable {
 
     private func post(
         _ text: String, by deadline: Date, isCancelled: @escaping () -> Bool = { false }, isWanted: (String) -> Bool
-    ) -> HuddleThread.Result {
-        guard let (window, reader) = huddle.open else { return .notTaken }
-        let thread = HuddleThread(window: window, reader: reader, deadline: deadline, isCancelled: isCancelled)
-        let (result, id) = thread.post(text, isWanted: isWanted)
-        if result == .sent, let id { threads.insert(id) }
-        return result
+    ) -> (result: HuddleThread.Result, thread: String?) {
+        guard let (window, reader) = huddle.open else { return (.notTaken, nil) }
+        return HuddleThread(window: window, reader: reader, deadline: deadline, isCancelled: isCancelled).post(text, isWanted: isWanted)
     }
 
     private func sayItIsOff(by deadline: Date) {
         let holding = appsHoldingMic(callApps)
         guard isInSlack(holding) else { return }
-        huddle.wake()  // the reader of the speaker names may have turned Slack's tree off
         while Date() < deadline.addingTimeInterval(-2) {
             if look(holding) == .others(canPost: true) {
-                let result = post(noticeOfEnd, by: deadline, isWanted: { threads.contains($0) })
+                let (result, thread) = post(noticeOfEnd, by: deadline, isWanted: { threads.ids.contains($0) })
+                if let thread, result == .sent || result == .unclear { threads.remove(thread) }
                 report("[notice: end \(result == .sent ? "posted" : "not posted (\(result))")]")
                 return
             }

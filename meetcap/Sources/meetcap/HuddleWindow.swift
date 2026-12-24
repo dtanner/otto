@@ -173,11 +173,6 @@ final class HuddleWindow {
         return reader
     }
 
-    /// Turns the web accessibility trees on again, in case another reader ended and turned them off.
-    func wake() {
-        for (id, entry) in readers where !entry.reader.setManualAccessibility(true) { readers[id]?.restoreManual = true }
-    }
-
     /// Turns the web accessibility trees off again if they were off before.
     func close() {
         for entry in readers.values where entry.restoreManual { _ = entry.reader.setManualAccessibility(false) }

@@ -142,6 +142,8 @@ func listen(
     }
 
     var pipelines: [Pipeline] = []
+    var reader: HuddleReader?
+    defer { reader?.stop() }  // after the notice, which reads the same window
     // The canceller compares the mic with the call, so it needs both.
     let canceller = options.echoCancel && input == nil && sources == ["mic", "call"] ? try EchoCanceller() : nil
     let callCapture = CallCapture(apps: callApps, meter: options.meter)
@@ -197,15 +199,12 @@ func listen(
                 let file = SpeakersFile(url: options.output.deletingLastPathComponent().appendingPathComponent("speakers.json"))
                 namer = SpeakerNamer(file: file)
             }
-            let reader = namer.map { HuddleReader(namer: $0) }
+            reader = namer.map { HuddleReader(namer: $0) }
             let listener = try await makeListener(speaker: callSpeaker, source: .call, diarizer: diarizer, namer: namer)
             var frames = callFrames ?? callCapture.start()
             reader?.start()
             if let diarizer { frames = diarizer.feeding(frames) }
-            pipelines.append(Pipeline(listener: listener, frames: frames, stop: {
-                callCapture.stop()
-                reader?.stop()
-            }))
+            pipelines.append(Pipeline(listener: listener, frames: frames, stop: { callCapture.stop() }))
         }
     }
     setup.finish()
@@ -278,7 +277,7 @@ func listen(
             await pipeline.listener.speaker, latencies.count, pick(0.5), pick(0.9), latencies.last!
         ))
     }
-    await notice?.stopped()
+    await notice?.stopped(within: 6)
     interrupts.stop()
 }
 
