@@ -171,6 +171,81 @@ private let spoken = "[10:28:20] Ted: Hello\n[10:28:34] Speaker 2: Hi Ted\n"
     #expect(!buttons().contains("End Meeting"))
 }
 
+@MainActor @Test func aMeetingInUseCannotBeDeleted() throws {
+    let folder = try Folder(["transcript.txt": spoken])
+    var since: Date? = Date()
+    let controller = MeetingWindow(meeting: try folder.meeting(), recordingStart: { _ in since })
+    defer { controller.close() }
+    let button = try #require(controller.window?.toolbar?.items.first { $0.label == "Delete Meeting" })
+    #expect(!button.isEnabled)
+
+    // The meeting's Claude session gets time to write the summary.
+    since = nil
+    try folder.write(".responder", "session")
+    try folder.write("meeting.json", #"{"ended": "\#(ISO8601DateFormatter().string(from: Date()))"}"#)
+    controller.refresh()
+    #expect(!button.isEnabled)
+
+    try folder.write("summary.md", "# Otto")
+    controller.refresh()
+    #expect(button.isEnabled)
+    controller.isWriting = true
+    #expect(!button.isEnabled)
+}
+
+@Test func aMeetingIsInUseWhileSomethingWorksInIt() throws {
+    let folder = try Folder([".responder": "session", ".summary-lock": ""])
+    #expect(try !folder.meeting().isInUse())
+    let lock = open(folder.url.appendingPathComponent(".summary-lock").path, O_RDWR)
+    #expect(flock(lock, LOCK_EX) == 0)
+    #expect(try folder.meeting().isInUse())
+    close(lock)
+    #expect(try !folder.meeting().isInUse())
+
+    // The session handles the end of the meeting, also if nothing was said.
+    let ended = Date(timeIntervalSince1970: 1_800_000_000)
+    try folder.write("meeting.json", #"{"ended": "\#(ISO8601DateFormatter().string(from: ended))"}"#)
+    #expect(try folder.meeting().isInUse(now: ended + 60))
+    #expect(try !folder.meeting().isInUse(now: ended + 200))
+    try folder.write("transcript.txt", spoken)
+    #expect(try folder.meeting().isInUse(now: ended + 800))
+    #expect(try !folder.meeting().isInUse(now: ended + 1000))
+}
+
+@Test func deletingAMeetingKeepsTheMarksOfItsSessions() throws {
+    let folder = try Folder([".attached-a": "", ".attached-b": ""])
+    let kept = { (name: String) in folder.root.appendingPathComponent(name) }
+    let date = { (file: URL) in try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date }
+    // Session b was attached to a meeting deleted before, and later than to this one.
+    try "".write(to: kept(".attached-b"), atomically: true, encoding: .utf8)
+    let later = Date(timeIntervalSinceNow: 1000)
+    try FileManager.default.setAttributes([.modificationDate: later], ofItemAtPath: kept(".attached-b").path)
+    let before = try date(kept(".attached-b"))
+    try folder.meeting().delete { _ in }
+    #expect(try date(kept(".attached-a")) == date(folder.url.appendingPathComponent(".attached-a")))
+    #expect(try date(kept(".attached-b")) == before)
+}
+
+@Test func deletingTheLastMeetingForgetsIt() throws {
+    let folder = try Folder()
+    let current = folder.root.appendingPathComponent(".current")
+    var trashed: [URL] = []
+    for (last, isKept) in [("2026-12-22-0900-other", true), (folder.url.lastPathComponent, false)] {
+        try "\(folder.root.appendingPathComponent(last).path)\n".write(to: current, atomically: true, encoding: .utf8)
+        try folder.meeting().delete { trashed.append($0) }
+        #expect(FileManager.default.fileExists(atPath: current.path) == isKept)
+    }
+    #expect(trashed.map(\.lastPathComponent) == [folder.url.lastPathComponent, folder.url.lastPathComponent])
+}
+
+@Test func aMeetingThatCannotBeTrashedStaysTheLastOne() throws {
+    let folder = try Folder()
+    let current = folder.root.appendingPathComponent(".current")
+    try folder.url.path.write(to: current, atomically: true, encoding: .utf8)
+    #expect(throws: CocoaError.self) { try folder.meeting().delete { _ in throw CocoaError(.fileWriteNoPermission) } }
+    #expect(FileManager.default.fileExists(atPath: current.path))
+}
+
 @MainActor @Test func startsASessionInTheChosenFolder() throws {
     let folder = try Folder()
     for since in [Date(), nil] {

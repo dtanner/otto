@@ -1,5 +1,6 @@
 """python3 -m unittest discover -s otto/tests"""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -274,6 +275,29 @@ class MeetTest(unittest.TestCase):
         self.assertNotIn("This session runs in that folder", command[command.index("--append-system-prompt") + 1])
         self.assertEqual(module.claude_cwd(self.dir, meeting, resume=False, once=True), self.dir)
 
+    def test_a_session_whose_meeting_was_deleted_gets_no_other_one(self):
+        module = self.load()
+        module.ROOT = root = Path(self.tmp.name)
+        module.session_id = lambda: "a"
+        other = root / "2026-12-12-0900-other"
+        other.mkdir()
+        (root / ".current").write_text(str(other))
+
+        def mark(folder, when):
+            (folder / ".attached-a").touch()
+            os.utime(folder / ".attached-a", (when, when))
+
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("MEET_DIR", None)
+            self.assertEqual(module.current(), other)
+            mark(root, 100)
+            with self.assertRaisesRegex(SystemExit, "was deleted"):
+                module.current()
+            mark(self.dir, 100)  # put back from the Trash
+            self.assertEqual(module.current(), self.dir)
+            mark(other, 200)  # attached since
+            self.assertEqual(module.current(), other)
+
     def test_an_attached_session_goes_before_the_one_in_the_folder(self):
         module = self.load()
         meeting = {"purpose": "p", "model": "m", "codeDir": "/repo", "folderSession": "id-1",
@@ -526,6 +550,38 @@ exit 0
     def test_finish_falls_back_to_a_fresh_session(self):
         calls = self.finish(self.ending(writes_on_call=2))[1]
         self.assertEqual(["--continue" in c for c in calls], [True, False])
+
+    def test_finish_holds_a_lock_while_claude_writes(self):
+        module = self.ending(writes_on_call=1)
+        env, held = module.claude_env, []
+
+        def is_held():
+            with open(self.dir / ".summary-lock") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+
+        module.claude_env = lambda folder: held.append(is_held()) or env(folder)
+        self.finish(module)
+        self.assertEqual(held, [True])
+        self.assertFalse(is_held())
+
+    def test_finish_leaves_a_summary_written_while_it_waited(self):
+        module = self.ending(writes_on_call=1)
+        summary = self.dir / "summary.md"
+        module.fcntl = types.SimpleNamespace(LOCK_EX=fcntl.LOCK_EX, flock=lambda lock, how: summary.write_text("done"))
+        self.assertEqual(self.finish(module)[1], [])
+
+    def test_a_deleted_meeting_is_neither_finished_nor_read(self):
+        module = self.ending(writes_on_call=1)
+        shutil.rmtree(self.dir)
+        out, calls = self.finish(module)
+        self.assertIn("was deleted", out)
+        self.assertEqual(calls, [])
+        with unittest.mock.patch.dict(os.environ, MEET_DIR=str(self.dir)), self.assertRaisesRegex(SystemExit, "was deleted"):
+            module.current()
 
     def test_finish_without_speech_asks_claude_nothing(self):
         module = self.ending(writes_on_call=1)

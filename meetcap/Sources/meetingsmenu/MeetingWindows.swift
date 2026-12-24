@@ -28,7 +28,7 @@ final class MeetingWindows: NSObject {
         show(meeting, focus: false)
     }
 
-    /// An automatic meeting in which nothing was said is deleted when it ends, with its window still open.
+    /// For a meeting deleted here, in Finder, or by `otto` because nothing was said in it.
     func closeDeleted() {
         for window in windows.values where !FileManager.default.fileExists(atPath: window.meeting.folder.path) {
             window.close()
@@ -48,6 +48,15 @@ final class MeetingWindows: NSObject {
     func setWriting(_ id: String, _ on: Bool) {
         if on { writing.insert(id) } else { writing.remove(id) }
         windows[id]?.isWriting = on
+    }
+
+    private func delete(_ meeting: Meeting) {
+        do {
+            try meeting.delete()
+        } catch {
+            NSAlert.show("Could not delete the meeting", error.localizedDescription)
+        }
+        closeDeleted()
     }
 
     private func rename(_ speaker: String, to name: String, in meeting: Meeting) {
@@ -74,6 +83,7 @@ final class MeetingWindows: NSObject {
             window.isWriting = writing.contains(meeting.id)
             window.onEnd = { [weak self] in self?.onEnd?() }
             window.onSummarize = { [weak self] in self?.summarize(meeting) }
+            window.onDelete = { [weak self] in self?.delete(meeting) }
             window.onRename = { [weak self] in self?.rename($0, to: $1, in: meeting) }
             window.onSession = { [weak self] in self?.startSession(about: meeting, in: $0) }
             windows[meeting.id] = window
