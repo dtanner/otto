@@ -590,6 +590,17 @@ exit 0
         self.assertEqual(calls, [])
         self.assertFalse(module.capture_running(self.dir))
 
+    def test_notice_changes_only_its_own_setting(self):
+        module = self.load()
+        module.CONFIG = Path(self.tmp.name) / "config.json"
+        module.load_config = lambda path=None: {}
+        for state, saved in (("on", True), ("off", False)):
+            module.CONFIG.write_text('{"hotkey": "f13", "folders": [{"name": "A", "path": "~/a"}]}')
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.cmd_notice(types.SimpleNamespace(state=state))
+            self.assertEqual(json.loads(module.CONFIG.read_text()),
+                             {"hotkey": "f13", "folders": [{"name": "A", "path": "~/a"}], "callNotice": saved})
+
     def attaching(self):
         """The module with a fake app, whose capture is this process, and an empty meetings folder."""
         module = self.load()

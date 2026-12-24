@@ -1,0 +1,78 @@
+// ABOUTME: Tests when the notice about the transcription is posted, tried again and given up.
+// ABOUTME: Posting itself needs a real huddle, so only its text comparison is tested here.
+
+import Foundation
+import Testing
+
+@testable import meetcap
+
+private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+@Test func postsOnceSomeoneElseIsInTheHuddle() {
+    var rules = NoticeRules()
+    #expect(rules.next(.nothing, inCall: false, at: start) == .none)
+    #expect(rules.next(.alone, inCall: true, at: start + 500) == .none)
+    #expect(rules.next(.others(canPost: true), inCall: true, at: start + 502) == .post)
+    rules.tried(.sent, at: start + 503)
+    #expect(rules.isSent)
+    #expect(rules.next(.others(canPost: true), inCall: true, at: start + 504) == .none)
+}
+
+@Test func triesAgainThenAsksTheUserOnce() {
+    var rules = NoticeRules()
+    var now = start
+    var posts: [TimeInterval] = []
+    var asked = 0
+    while now < start + 120 {
+        switch rules.next(.others(canPost: true), inCall: true, at: now) {
+        case .post:
+            posts.append(now.timeIntervalSince(start))
+            rules.tried(.inUse, at: now)
+        case .askUser: asked += 1
+        case .none: break
+        }
+        now += 1
+    }
+    #expect(posts == [0, 5, 15, 35])
+    #expect(asked == 1)
+}
+
+@Test func neverPostsTwiceWhenItMayHaveBeenSent() {
+    var rules = NoticeRules()
+    rules.tried(.unclear, at: start)
+    #expect(!rules.isSent)
+    #expect(rules.next(.others(canPost: true), inCall: true, at: start + 100) == .askUser)
+    #expect(rules.next(.others(canPost: true), inCall: true, at: start + 200) == .none)
+}
+
+@Test func asksTheUserInTeamsAndWithoutAWindow() {
+    var teams = NoticeRules()
+    #expect(teams.next(.alone, inCall: true, at: start) == .none)
+    #expect(teams.next(.others(canPost: false), inCall: true, at: start) == .askUser)
+
+    var hidden = NoticeRules()
+    #expect(hidden.next(.nothing, inCall: true, at: start) == .none)
+    #expect(hidden.next(.nothing, inCall: true, at: start + 59) == .none)
+    #expect(hidden.next(.nothing, inCall: false, at: start + 60) == .none)
+    #expect(hidden.next(.nothing, inCall: true, at: start + 61) == .none)
+    #expect(hidden.next(.nothing, inCall: true, at: start + 121) == .askUser)
+    // The window came back, so the others can still be told.
+    #expect(hidden.next(.others(canPost: true), inCall: true, at: start + 130) == .post)
+}
+
+@Test func comparesTheTextOfAMessageBox() {
+    #expect(HuddleThread.words("\n").isEmpty)
+    #expect(HuddleThread.words("\u{FEFF}\n").isEmpty)
+    #expect(HuddleThread.words("I'm\u{A0}using Otto\n") == HuddleThread.words("I'm using Otto"))
+}
+
+@Test func readsTheNoticeSettings() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    #expect(Config().callNotice == nil)
+    try Data(#"{"callNotice": true, "callNoticeText": "Hi"}"#.utf8).write(to: file)
+    let config = try Config.load(from: file)
+    #expect(config.callNotice == true && config.callNoticeText == "Hi")
+    try Data(#"{"callNoticeText": " "}"#.utf8).write(to: file)
+    #expect(throws: MeetcapError.self) { try Config.load(from: file) }
+}

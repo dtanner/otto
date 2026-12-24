@@ -40,8 +40,8 @@ All are in System Settings > Privacy & Security, granted to Otto, not to the ter
 |---|---|---|
 | Microphone | Your side | Capture does not start |
 | Screen & System Audio Recording (System Audio Recording Only) | The call's side | No `Speaker N` lines, and a warning in `meetcap.log` |
-| Accessibility | Names from the Slack huddle or Teams meeting window | Speakers stay `Speaker N` until you name them |
-| Notifications | Asking whether to end a meeting you may have forgotten | No reminders |
+| Accessibility | Names from the Slack huddle or Teams meeting window, and [telling the others](#tell-the-others) in a huddle | Speakers stay `Speaker N` until you name them, and you tell the others yourself |
+| Notifications | Asking whether to end a meeting you may have forgotten, or to tell the others yourself | No reminders |
 
 ### Upgrading from Meeting Assistant
 
@@ -156,6 +156,20 @@ Turn on **Record Calls Automatically** in the menu bar, and a meeting starts whe
 
 A call is found by its window: the huddle window in Slack, the meeting window in Teams (in English). If a call app uses the mic for 30 seconds without one, a notification says that nothing is being recorded, and you can start a meeting yourself. Only the apps in [`callApps`](#settings) are watched.
 
+### Tell the others
+
+No bot joins the call, so nobody else can see that Otto is transcribing it. Otto can tell them. In a Slack huddle it posts this in the huddle's thread, under your name, once someone else is in the huddle:
+
+> I'm using Otto to transcribe this call locally on my Mac. It doesn't save the audio, but the transcript might be sent to Claude or other AI tools. Let me know if you'd rather I didn't.
+
+The menu bar app shows and explains this before the first one is sent. After that it is posted once per meeting, whether you or Otto started the meeting. **Tell Others in Calls** in the menu, or `otto notice on` and `otto notice off`, turns it on and off, and [`callNoticeText`](#settings) changes the text. If you end the meeting while the others are still in the huddle, Otto posts "Transcription has been turned off."
+
+- This informs people. It doesn't ask for or record their consent, and transcription doesn't wait for it. Whether you need consent, and getting it, is up to you
+- In Teams, and when Otto can't post in Slack, a notification asks you to say it out loud
+- The [meeting window](#the-meeting-window) says whether the others were told
+- Say it out loud too if someone dialed in by phone, or is in the huddle from outside its channel: they may not see the thread
+- Otto posts only in the huddle's own thread, never in the channel, and only if nothing is typed in the thread's message box. It opens the thread for that and closes it again. Slack has to be in English, with the huddle in its own window
+
 ## The meeting window
 
 Every meeting has a window. It opens when a recording starts, without taking the keyboard from the app you are in. To keep it closed, set [`showMeetingWindow`](#settings) to `false`. **Active Meeting** in the menu bar opens it at any time. While a meeting window is open, Otto is also in the Dock and in Cmd-Tab.
@@ -221,6 +235,8 @@ Claude Code keeps its own record of each session under `~/.claude/projects`, inc
 | `wakePhrases` | `["Hey Otto"]` | Add the spelling you see in the transcript if yours is missed |
 | `hotkey` | `"ctrl+opt+o"` | Modifiers and a key joined by `+` |
 | `callApps` | Teams and Slack | Bundle IDs, helpers included |
+| `callNotice` | Not set | Whether to [tell the others](#tell-the-others) in a call that it is transcribed. Until it is set, nothing is posted |
+| `callNoticeText` | [This text](#tell-the-others) | What it says |
 | `notesIntervalMinutes` | `10` | `0` turns notes ticks off |
 | `callEndedReminderMinutes` | `2` | Ask to end the meeting this long after the call ended. `0` turns it off |
 | `quietReminderMinutes` | `15` | Ask after this long without speech. `0` turns it off |
