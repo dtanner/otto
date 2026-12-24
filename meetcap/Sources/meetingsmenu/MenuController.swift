@@ -44,6 +44,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
+        // From a timer, not the main queue: that would stand still, and with it automatic recording, until the answer.
+        Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { NoticeQuestion.askIfNeeded() } }
     }
 
     private func updateIcon() {
@@ -90,6 +92,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         automatic.state = calls.isOn ? .on : .off
         automatic.subtitle = calls.note.map(Self.shortened)
         automatic.toolTip = calls.note
+        add(menu, "Tell Others in Calls", #selector(toggleNotice)).state = StartMeeting.notice()?.isOn == true ? .on : .off
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: meetings.isEmpty ? "No meetings yet" : "Recent meetings"))
         for meeting in meetings {
@@ -187,6 +190,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleCalls() { calls.toggle() }
+
+    @objc private func toggleNotice() { NoticeQuestion.set(StartMeeting.notice()?.isOn != true) }
 
     @objc private func toggleLogin() {
         do {
