@@ -26,6 +26,7 @@ struct NoticeRules {
 
     private(set) var isSent = false
     private var hasAsked = false
+    private var hasAskedUnseen = false
     private var unseenSince: Date?
     private var tries = 0
     private var nextTry = Date.distantPast
@@ -39,7 +40,10 @@ struct NoticeRules {
             guard inCall else { return .none }
             let since = unseenSince ?? now
             unseenSince = since
-            return now.timeIntervalSince(since) >= Self.patience ? askUser() : .none
+            guard now.timeIntervalSince(since) >= Self.patience, !hasAsked, !hasAskedUnseen else { return .none }
+            // Perhaps nobody was there yet, so the user is asked again once others are seen and can't be told.
+            hasAskedUnseen = true
+            return .askUser
         case .others(canPost: false): return askUser()
         case .others(canPost: true):
             if tries > Self.pauses.count { return askUser() }
@@ -87,22 +91,38 @@ struct CallChange {
 /// The threads that were told, in a file next to the meetings: leaving a huddle and coming back can start another meeting,
 /// and the others need not be told again. One that was told that transcription is off is forgotten.
 struct ToldThreads {
+    struct Entry: Codable, Equatable {
+        var id: String
+        /// False if the notice may not have got there. It isn't posted again, which could be twice.
+        var isSure: Bool
+    }
+
     static let limit = 50
     let file: URL
-    private(set) var ids: [String]
+    private(set) var entries: [Entry]
 
     init(file: URL) {
         self.file = file
-        ids = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: file))) ?? []
+        entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: file))) ?? []
     }
 
-    mutating func add(_ id: String) { save(ids.filter { $0 != id } + [id]) }
-    mutating func remove(_ id: String) { save(ids.filter { $0 != id }) }
+    func contains(_ id: String) -> Bool { entries.contains { $0.id == id } }
+    func isSure(_ id: String) -> Bool { entries.contains(Entry(id: id, isSure: true)) }
+    mutating func add(_ id: String, isSure: Bool) { save(entries.filter { $0.id != id } + [Entry(id: id, isSure: isSure)]) }
+    mutating func remove(_ id: String) { save(entries.filter { $0.id != id }) }
 
-    private mutating func save(_ all: [String]) {
-        ids = all.suffix(Self.limit)
-        try? JSONEncoder().encode(ids).write(to: file, options: .atomic)
+    private mutating func save(_ all: [Entry]) {
+        entries = all.suffix(Self.limit)
+        try? JSONEncoder().encode(entries).write(to: file, options: .atomic)
     }
+}
+
+/// What a call window is named after: the channel, person or meeting. Nil if its title has another form.
+func callTitle(ofWindow title: String, bundleID: String) -> String? {
+    if bundleID == slackBundleID { return title.wholeMatch(of: /[*! ]*(.+) - .+ - Slack\W*/).map { String($0.1) } }
+    let compact = "Meeting compact view | "
+    let name = title.hasPrefix(compact) ? String(title.dropFirst(compact.count)) : title
+    return name.isEmpty || name.contains(" | ") || name.hasPrefix("Microsoft Teams") ? nil : name
 }
 
 /// Watches the call window for others, and posts the notice in a Slack huddle's thread.
@@ -117,7 +137,8 @@ final class CallNotice: @unchecked Sendable {
     private let evenAlone: Bool
     private let file: URL
     private let queue = DispatchQueue(label: "meetcap.notice")
-    private let isStopped = OSAllocatedUnfairLock(initialState: false)
+    /// When `stop` was called.
+    private let stopTime = OSAllocatedUnfairLock<Date?>(initialState: nil)
     private let isDone = OSAllocatedUnfairLock(initialState: false)
 
     // Accessed only on `queue`.
@@ -128,8 +149,6 @@ final class CallNotice: @unchecked Sendable {
     private var config: Config
     private var told: Bool?
     private var threads: ToldThreads
-    /// Threads that may not have got it.
-    private var unclear: Set<String> = []
 
     /// `settings` reads the config file again, since the user may answer whether to send the notice during the meeting.
     /// `evenAlone` posts with nobody else in the call, to test it.
@@ -152,8 +171,8 @@ final class CallNotice: @unchecked Sendable {
     /// Says in the call that transcription is off, if the call goes on and was told that it was on. `otto stop` waits 10 s
     /// for the recording to end, so a post in progress is broken off, and all of this takes less.
     func stop() {
-        isStopped.withLock { $0 = true }
-        let deadline = Date().addingTimeInterval(5)
+        let now = Date(), deadline = now.addingTimeInterval(5)
+        stopTime.withLock { $0 = $0 ?? now }
         queue.async { [self] in
             defer { isDone.withLock { $0 = true } }
             guard timer != nil else { return }
@@ -165,23 +184,23 @@ final class CallNotice: @unchecked Sendable {
         }
     }
 
-    /// Returns once `stop` is done, or after `seconds`: a Slack that doesn't answer must not hold up the end of a meeting.
+    /// Returns once `stop` is done, or `seconds` after it was called: a Slack that doesn't answer must not hold up the end of
+    /// a meeting.
     func stopped(within seconds: TimeInterval) async {
-        let end = Date().addingTimeInterval(seconds)
+        let end = (stopTime.withLock { $0 } ?? Date()).addingTimeInterval(seconds)
         while !isDone.withLock({ $0 }), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     private func poll() {
-        guard !isStopped.withLock({ $0 }) else { return }
-        let holding = appsHoldingMic(callApps)
-        var title: String?
-        if isInSlack(holding), case .call(let name) = SlackCalls().state(windowTitles: titlesOfWindows(of: slackBundleID)) { title = name }
+        guard !isStopped else { return }
+        let holding = appsHoldingMic(callApps), seen = look(holding)
+        let title = huddle.open.flatMap { callTitle(ofWindow: $0.reader.title($0.window), bundleID: huddle.bundleID ?? "") }
         if change.update(apps: holding, title: title, at: Date()) {
             rules = NoticeRules()
             record(told: nil)
         }
         config = settings() ?? config
-        guard !rules.isSent, config.callNotice != false, let seen = look(holding) else { return }
+        guard !rules.isSent, config.callNotice != false, let seen else { return }
         if case .others = seen { record(told: false) }
         // Nil while the menu bar app is asking the user whether to send it.
         guard config.callNotice == true else { return }
@@ -192,26 +211,35 @@ final class CallNotice: @unchecked Sendable {
             record(told: false)
             askUser()
         case .post:
-            let (result, thread) = post(
-                config.callNoticeText, by: Date().addingTimeInterval(15), isCancelled: { [isStopped] in isStopped.withLock { $0 } },
-                isWanted: { !threads.ids.contains($0) })
-            if let thread, result == .sent || result == .unclear { threads.add(thread) }
-            if let thread, result == .unclear { unclear.insert(thread) }
+            var (result, thread) = post(
+                config.callNoticeText, by: Date().addingTimeInterval(15), isCancelled: { [self] in isStopped },
+                isWanted: { !threads.contains($0) })
+            if let thread {
+                if result == .sent || result == .unclear { threads.add(thread, isSure: result == .sent) }
+                if result == .unwanted, !threads.isSure(thread) { result = .unclear }
+            }
             rules.tried(result, at: Date())
             report("[notice: \(result == .sent ? "posted in the huddle's thread" : "not posted (\(result))")]")
-            if rules.isSent { record(told: thread.map { !unclear.contains($0) } ?? false) }
+            if rules.isSent { record(told: true) }
         }
     }
+
+    private var isStopped: Bool { stopTime.withLock { $0 } != nil }
 
     private func isInSlack(_ holding: Set<String>) -> Bool {
         holding.contains { $0 == slackBundleID || $0.hasPrefix(slackBundleID + ".") }
     }
 
-    /// Nil while the window redraws. A window of an app that doesn't use the mic, or isn't transcribed, doesn't count.
+    /// Nil while the window redraws, and on the screen before a Teams meeting, where the mic is in use too.
+    /// A window of an app that doesn't use the mic, or isn't transcribed, doesn't count.
     private func look(_ holding: Set<String>) -> NoticeRules.Seen? {
         guard let tiles = huddle.tiles(), let app = huddle.bundleID,
               holding.contains(where: { $0 == app || $0.hasPrefix(app + ".") })
-        else { return .nothing }
+        else {
+            let isJoining = holding.contains(teamsBundleID)
+                && titlesOfWindows(of: teamsBundleID).contains { $0.hasPrefix("Meeting join | ") }
+            return isJoining ? nil : .nothing
+        }
         if tiles.isEmpty { return nil }
         return evenAlone || tiles.contains { !$0.isSelf } ? .others(canPost: app == slackBundleID) : .alone
     }
@@ -228,7 +256,7 @@ final class CallNotice: @unchecked Sendable {
         guard isInSlack(holding) else { return }
         while Date() < deadline.addingTimeInterval(-2) {
             if look(holding) == .others(canPost: true) {
-                let (result, thread) = post(noticeOfEnd, by: deadline, isWanted: { threads.ids.contains($0) })
+                let (result, thread) = post(noticeOfEnd, by: deadline, isWanted: { threads.isSure($0) })
                 if let thread, result == .sent || result == .unclear { threads.remove(thread) }
                 report("[notice: end \(result == .sent ? "posted" : "not posted (\(result))")]")
                 return

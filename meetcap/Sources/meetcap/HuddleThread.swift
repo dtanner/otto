@@ -45,20 +45,21 @@ struct HuddleThread {
         guard let box, let typed = value(box) else { return .notTaken }
         guard Self.words(typed).isEmpty, staysInThread else { return .inUse }
         AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, text as CFString)
-        let isTaken = { Self.isSame(value(box) ?? "", as: text) }
+        // Slack may draw the box again, so it is looked up each time.
+        let isTaken = { Self.isSame(self.box.flatMap(value) ?? "", as: text) }
         guard wait(3, until: { isTaken() && send != nil }), !isCancelled(), staysInThread, isTaken(), let send else {
             report("  (notice: text in the box: \(isTaken()), Send is on: \(send != nil), only to the thread: \(staysInThread))")
-            clear(box, of: text)
+            remove(text)
             return .notTaken
         }
         AXUIElementPerformAction(send, kAXPressAction as CFString)
-        // Also when cancelled, to know whether it was sent. Slack may draw the box again, so it is looked up each time.
-        let end = Date().addingTimeInterval(3)
+        // Also when cancelled, to know whether it was sent.
+        let end = min(deadline, Date().addingTimeInterval(3))
         while Date() < end {
             if let now = self.box.flatMap(value), Self.words(now).isEmpty { return .sent }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        clear(box, of: text)
+        remove(text)
         return .unclear
     }
 
@@ -73,10 +74,19 @@ struct HuddleThread {
         text.split { $0.isWhitespace || $0 == "\u{200B}" || $0 == "\u{FEFF}" }
     }
 
-    /// Whether what is in the box came from `text`, also if Slack changed a part of it, such as an emoji's name.
-    static func isMostly(_ typed: String, from text: String) -> Bool {
-        let typed = words(typed), given = Set(words(text))
-        return !typed.isEmpty && 2 * typed.filter(given.contains).count >= typed.count
+    /// What the user typed next to `text` in the box, which was empty before; "" for nothing. Nil if `text` isn't in it.
+    static func remainder(of typed: String, without text: String) -> String? {
+        if isSame(typed, as: text) { return "" }
+        let straight = { (text: String) in
+            text.replacing(/[\u{2018}\u{2019}]/, with: "'").replacing(/[\u{201C}\u{201D}]/, with: "\"")
+        }
+        let typed = straight(typed), text = straight(text)
+        if let own = typed.range(of: text) {
+            return typed.replacingCharacters(in: own, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // Slack changed a part of it, such as an emoji's name. With more words than `text`, some are the user's.
+        let found = words(typed), given = Set(words(text))
+        return found.count <= words(text).count && !found.isEmpty && 2 * found.filter(given.contains).count >= found.count ? "" : nil
     }
 
     private var isOpen: Bool { find(kAXGroupRole, "Huddle thread", in: window) != nil }
@@ -85,7 +95,7 @@ struct HuddleThread {
     /// to load it.
     private var composer: (element: AXUIElement, id: String)? {
         var id = ""
-        let element = reader.first(under: window) { node in
+        let element = first(under: window) { node in
             guard node.domID.hasSuffix(Self.composerID) else { return false }
             id = String(node.domID.dropLast(Self.composerID.count))
             return true
@@ -94,7 +104,7 @@ struct HuddleThread {
     }
 
     private var box: AXUIElement? {
-        composer.flatMap { reader.first(under: $0.element) { $0.role == kAXTextAreaRole } }
+        composer.flatMap { first(under: $0.element) { $0.role == kAXTextAreaRole } }
     }
 
     /// The Send button, once Slack has noticed that there is something to send.
@@ -105,7 +115,7 @@ struct HuddleThread {
 
     /// Whether "Also send to #channel" is there and not ticked.
     private var staysInThread: Bool {
-        let checkbox = composer.flatMap { reader.first(under: $0.element) { $0.domID.contains("broadcast_checkbox") } }
+        let checkbox = composer.flatMap { first(under: $0.element) { $0.domID.contains("broadcast_checkbox") } }
         return checkbox.map { (attribute($0, kAXValueAttribute) as? NSNumber)?.boolValue == false } ?? false
     }
 
@@ -115,14 +125,18 @@ struct HuddleThread {
         if let hide = find(kAXButtonRole, "Hide thread", in: window) { AXUIElementPerformAction(hide, kAXPressAction as CFString) }
     }
 
-    /// The box was empty before `text` went in, so what is mostly that text is no draft of the user's.
-    private func clear(_ box: AXUIElement, of text: String) {
-        guard Self.isMostly(value(box) ?? "", from: text) else { return }
-        AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, "" as CFString)
+    private func remove(_ text: String) {
+        guard let box, let rest = Self.remainder(of: value(box) ?? "", without: text) else { return }
+        AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, rest as CFString)
+    }
+
+    /// Goes on a little after the deadline, to clean up. A window with many messages takes time to read.
+    private func first(under root: AXUIElement, where matches: (AXNode) -> Bool) -> AXUIElement? {
+        reader.first(under: root, isCancelled: { Date() > deadline.addingTimeInterval(1) }, where: matches)
     }
 
     private func find(_ role: String, _ title: String, in root: AXUIElement) -> AXUIElement? {
-        reader.first(under: root) { $0.role == role && $0.title == title }
+        first(under: root) { $0.role == role && $0.title == title }
     }
 
     private func value(_ element: AXUIElement) -> String? { attribute(element, kAXValueAttribute) as? String }

@@ -58,7 +58,10 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(hidden.next(.nothing, inCall: true, at: start + 61) == .none)
     #expect(hidden.next(.nothing, inCall: true, at: start + 121) == .askUser)
     // The window came back, so the others can still be told.
+    var teamsLater = hidden
     #expect(hidden.next(.others(canPost: true), inCall: true, at: start + 130) == .post)
+    #expect(teamsLater.next(.others(canPost: false), inCall: true, at: start + 130) == .askUser)
+    #expect(teamsLater.next(.others(canPost: false), inCall: true, at: start + 132) == .none)
 }
 
 @Test func comparesTheTextOfAMessageBox() {
@@ -73,11 +76,16 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 @Test func knowsItsOwnTextInTheBox() {
     let curly = standardNotice.replacingOccurrences(of: "'", with: "\u{2019}")
     #expect(curly != standardNotice)
-    #expect(HuddleThread.isSame(curly, as: standardNotice) && HuddleThread.isMostly(curly, from: standardNotice))
+    #expect(HuddleThread.isSame(curly, as: standardNotice))
+    let remainder = HuddleThread.remainder
+    #expect(remainder(curly, standardNotice) == "")
+    #expect(remainder(curly + " can you see my screen\n", standardNotice) == "can you see my screen")
+    #expect(remainder("hi " + curly, standardNotice) == "hi")
     let text = "I'm using Otto :wave: to transcribe"
-    #expect(HuddleThread.isMostly("I'm using Otto to transcribe\n", from: text))
-    #expect(!HuddleThread.isMostly("\n", from: text))
-    #expect(!HuddleThread.isMostly("lunch at noon using the side door", from: text))
+    #expect(remainder("I'm using Otto to transcribe\n", text) == "")
+    #expect(remainder("I'm using Otto to transcribe and my own words", text) == nil)
+    #expect(remainder("\n", text) == nil)
+    #expect(remainder("lunch at noon", text) == nil)
 }
 
 @Test func noticesAnotherCall() {
@@ -109,13 +117,25 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: file) }
     var threads = ToldThreads(file: file)
-    #expect(threads.ids.isEmpty)
-    for number in 0...ToldThreads.limit { threads.add("thread \(number)") }
-    threads.add("thread 7")
-    #expect(ToldThreads(file: file).ids.count == ToldThreads.limit)
-    #expect(ToldThreads(file: file).ids.last == "thread 7")
+    #expect(threads.entries.isEmpty)
+    for number in 0...ToldThreads.limit { threads.add("thread \(number)", isSure: true) }
+    threads.add("thread 7", isSure: false)
+    let read = ToldThreads(file: file)
+    #expect(read.entries.count == ToldThreads.limit)
+    #expect(read.isSure("thread 8") && !read.contains("thread 0"))
+    #expect(read.contains("thread 7") && !read.isSure("thread 7"))
     threads.remove("thread 7")
-    #expect(!ToldThreads(file: file).ids.contains("thread 7"))
+    #expect(!ToldThreads(file: file).contains("thread 7"))
+}
+
+@Test func namesACallByItsWindow() {
+    let slack = { callTitle(ofWindow: $0, bundleID: slackBundleID) }, teams = { callTitle(ofWindow: $0, bundleID: teamsBundleID) }
+    #expect(slack("billing - Acme - Slack") == "billing")
+    #expect(slack("* billing - Acme - Slack \u{1F50A}") == "billing")
+    #expect(slack("") == nil)
+    #expect(teams("Billing") == "Billing")
+    #expect(teams("Meeting compact view | Billing") == "Billing")
+    #expect(teams("Chat | Billing") == nil)
 }
 
 @Test func readsTheNoticeSettings() throws {

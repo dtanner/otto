@@ -277,7 +277,7 @@ func listen(
             await pipeline.listener.speaker, latencies.count, pick(0.5), pick(0.9), latencies.last!
         ))
     }
-    await notice?.stopped(within: 6)
+    await notice?.stopped(within: 7)
     interrupts.stop()
 }
 
