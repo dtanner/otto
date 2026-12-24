@@ -11,6 +11,8 @@ struct SpeechModels: Sendable {
     let setup: SetupProgress
     /// Seconds to wait for another Otto that makes no progress, nil for as long as it takes. A meeting can't wait forever.
     var patience: TimeInterval?
+    /// Downloads a model again that is there but doesn't load. FluidAudio does that itself for most files.
+    var repairs = false
 
     func voiceActivity() async throws -> VadManager {
         try await alone("voice-activity") { try await VadManager(progressHandler: setup.handler) }
@@ -19,7 +21,14 @@ struct SpeechModels: Sendable {
     func transcriber(_ version: AsrModelVersion = .v3) async throws -> AsrManager {
         try await alone("transcriber") {
             let manager = AsrManager(config: .default)
-            try await manager.loadModels(try await AsrModels.downloadAndLoad(version: version, progressHandler: setup.handler))
+            let load = { try await AsrModels.downloadAndLoad(version: version, progressHandler: setup.handler) }
+            do {
+                try await manager.loadModels(try await load())
+            } catch where repairs && Self.isDamage(error) {
+                let vocabulary = "parakeet-tdt-0.6b-v3/\(ModelNames.ASR.vocabularyFile)"
+                try? FileManager.default.removeItem(at: SetupProgress.modelsFolder.appendingPathComponent(vocabulary))
+                try await manager.loadModels(try await load())
+            }
             return manager
         }
     }
@@ -32,15 +41,19 @@ struct SpeechModels: Sendable {
         }
     }
 
-    /// `repairing`: a model that is there but doesn't load is downloaded again. FluidAudio does that itself for the others.
-    func diarizer(repairing: Bool = false) async throws -> CallDiarizer {
-        try await alone("diarizer", orFail: true) {
+    func diarizer() async throws -> CallDiarizer {
+        let folder = SetupProgress.modelsFolder.appendingPathComponent("nemotron-3-diarization")
+        // FluidAudio writes this file last, and deletes the folder if it is missing or of another version.
+        let mark = folder.appendingPathComponent(ModelNames.Nemotron3.weightsVersionFile)
+        let isComplete: @Sendable () -> Bool = {
+            let version = try? String(contentsOf: mark, encoding: .utf8)
+            return version?.trimmingCharacters(in: .whitespacesAndNewlines) == ModelNames.Nemotron3.weightsVersion
+        }
+        return try await alone("diarizer", isComplete: isComplete) {
             do {
                 return try await CallDiarizer(progressHandler: setup.handler)
-            } catch where Self.isDamage(error) {
-                ModelRecord.remove()
-                guard repairing else { throw error }
-                try? FileManager.default.removeItem(at: SetupProgress.modelsFolder.appendingPathComponent("nemotron-3-diarization"))
+            } catch where repairs && Self.isDamage(error) {
+                try? FileManager.default.removeItem(at: folder)
                 return try await CallDiarizer(progressHandler: setup.handler)
             }
         }
@@ -49,30 +62,40 @@ struct SpeechModels: Sendable {
     /// Whether the files are at fault, and not the network.
     static func isDamage(_ error: any Error) -> Bool {
         if case Nemotron3Error.modelLoadFailed = error { return true }
+        if case AsrModelsError.loadingFailed = error { return true }
         return (error as NSError).domain == MLModelErrorDomain
     }
 
-    /// Once out of patience, `work` runs all the same, or not at all with `orFail`: FluidAudio deletes a diarizer that is
-    /// only half there, which may be the other Otto's download. A meeting can do without that model, but not the others.
+    /// Once out of patience, a model that is complete is loaded all the same, but nothing is downloaded or deleted: the other
+    /// Otto may be at it.
     private func alone<T: Sendable>(
-        _ name: String, orFail: Bool = false, _ work: @Sendable () async throws -> T
+        _ name: String, isComplete: @Sendable () -> Bool = { true }, _ work: @Sendable () async throws -> T
     ) async throws -> T {
         let file = ModelRecord.folder.appendingPathComponent("\(name).lock")
-        return try await withFileLock(
-            file, patience: patience, progress: SetupProgress.folderSize, onWait: setup.waiting,
-            onStuck: {
-                if orFail { throw MeetcapError("another Otto that is getting it ready makes no progress") }
-                setup.notWaiting()
-            }, work)
+        do {
+            return try await withFileLock(
+                file, patience: patience, progress: SetupProgress.folderSize, onWait: setup.waiting,
+                onStuck: {
+                    setup.notWaiting()
+                    let problem = MeetcapError("another Otto is downloading the \(name) model and makes no progress")
+                    guard isComplete() else { throw problem }
+                    ModelHub.offlineMode = true
+                    defer { ModelHub.offlineMode = false }
+                    do { return try await work() } catch is DownloadError { throw problem }
+                }, work)
+        } catch where Self.isDamage(error) {
+            // So that the next check loads the models, although the sizes of the files are right.
+            ModelRecord.remove()
+            throw error
+        }
     }
 }
 
 /// Runs `work` while no other process holds the lock on `file`. The system releases it when a process ends, however it does.
-/// If `progress` stays the same for `patience` seconds, the other one may be stuck, and unless `onStuck` throws, `work` runs
-/// without the lock.
+/// If `progress` stays the same for `patience` seconds, the other one may be stuck, and `onStuck` runs instead, without the lock.
 func withFileLock<T: Sendable>(
     _ file: URL, patience: TimeInterval?, progress: @Sendable () -> Int64, onWait: @Sendable () -> Void,
-    onStuck: @Sendable () throws -> Void = {}, _ work: @Sendable () async throws -> T
+    onStuck: @Sendable () async throws -> T, _ work: @Sendable () async throws -> T
 ) async throws -> T {
     try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     let descriptor = open(file.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
@@ -87,10 +110,7 @@ func withFileLock<T: Sendable>(
         if let patience, tries.isMultiple(of: 4) {
             let now = progress()
             if now != last { (last, moved) = (now, Date()) }
-            if Date().timeIntervalSince(moved) >= patience {
-                try onStuck()
-                break
-            }
+            if Date().timeIntervalSince(moved) >= patience { return try await onStuck() }
         }
         try await Task.sleep(for: .milliseconds(250))
     }
@@ -155,14 +175,14 @@ func downloadModels(quick: Bool, asLog: Bool) async throws {
     }
     let lines = ProgressLines(isTerminal: isatty(STDERR_FILENO) == 1)
     let setup = asLog ? SetupProgress() : SetupProgress(show: lines.show)
-    let models = SpeechModels(setup: setup)
+    let models = SpeechModels(setup: setup, repairs: true)
     if !quick { setup.checking() }
     ModelRecord.remove()
     do {
         _ = try await models.voiceActivity()
         _ = try await models.transcriber()
         _ = try await models.utterances()
-        _ = try await models.diarizer(repairing: true)
+        _ = try await models.diarizer()
     } catch {
         // Each model was downloaded again by now, by FluidAudio or above.
         if SpeechModels.isDamage(error) { ModelRecord.repairFailed = true }

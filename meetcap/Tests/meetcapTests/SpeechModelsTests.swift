@@ -39,7 +39,7 @@ private func temporaryFolder() throws -> URL {
     try await withThrowingTaskGroup(of: Void.self) { group in
         for _ in 0..<2 {
             group.addTask {
-                try await withFileLock(file, patience: 60, progress: { 0 }, onWait: { waits.withLock { $0 += 1 } }, {
+                try await withFileLock(file, patience: 60, progress: { 0 }, onWait: { waits.withLock { $0 += 1 } }, onStuck: {}, {
                     #expect(inside.withLock { $0 += 1; return $0 } == 1)
                     try await Task.sleep(for: .milliseconds(1500))
                     inside.withLock { $0 -= 1 }
@@ -58,7 +58,7 @@ private func temporaryFolder() throws -> URL {
     defer { close(holder) }
     #expect(flock(holder, LOCK_EX) == 0)
     let start = Date()
-    #expect(try await withFileLock(file, patience: 1, progress: { 0 }, onWait: {}, { 7 }) == 7)
+    #expect(try await withFileLock(file, patience: 1, progress: { 0 }, onWait: {}, onStuck: { 8 }, { 7 }) == 8)
     #expect(Date().timeIntervalSince(start) >= 1)
     await #expect(throws: MeetcapError.self) {
         try await withFileLock(file, patience: 1, progress: { 0 }, onWait: {}, onStuck: { throw MeetcapError("stuck") }, { 7 })
@@ -66,7 +66,7 @@ private func temporaryFolder() throws -> URL {
     // The holder makes progress for a while.
     let size = OSAllocatedUnfairLock(initialState: Int64(0)), again = Date()
     let growing: @Sendable () -> Int64 = { size.withLock { $0 = min($0 + 1, 3); return $0 } }
-    #expect(try await withFileLock(file, patience: 1, progress: growing, onWait: {}, { 7 }) == 7)
+    #expect(try await withFileLock(file, patience: 1, progress: growing, onWait: {}, onStuck: { 8 }, { 7 }) == 8)
     #expect(Date().timeIntervalSince(again) >= 2.5)
 }
 
@@ -80,6 +80,7 @@ private func temporaryFolder() throws -> URL {
 
 @Test func onlyABadModelIsDownloadedAgain() {
     #expect(SpeechModels.isDamage(Nemotron3Error.modelLoadFailed("no weights")))
+    #expect(SpeechModels.isDamage(AsrModelsError.loadingFailed("Vocabulary parsing failed")))
     #expect(SpeechModels.isDamage(NSError(domain: MLModelErrorDomain, code: 3)))
     #expect(!SpeechModels.isDamage(URLError(.notConnectedToInternet)))
     #expect(!SpeechModels.isDamage(DownloadError.invalidResponse))
