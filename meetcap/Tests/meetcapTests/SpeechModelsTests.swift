@@ -60,6 +60,9 @@ private func temporaryFolder() throws -> URL {
     let start = Date()
     #expect(try await withFileLock(file, patience: 1, progress: { 0 }, onWait: {}, { 7 }) == 7)
     #expect(Date().timeIntervalSince(start) >= 1)
+    await #expect(throws: MeetcapError.self) {
+        try await withFileLock(file, patience: 1, progress: { 0 }, onWait: {}, onStuck: { throw MeetcapError("stuck") }, { 7 })
+    }
     // The holder makes progress for a while.
     let size = OSAllocatedUnfairLock(initialState: Int64(0)), again = Date()
     let growing: @Sendable () -> Int64 = { size.withLock { $0 = min($0 + 1, 3); return $0 } }
@@ -88,6 +91,7 @@ private func temporaryFolder() throws -> URL {
     #expect(lines.line(for: "downloading speech models") == "downloading speech models\n")
     #expect(lines.line(for: "downloaded 1 MB") == "\r\u{1B}[Kdownloaded 1 MB")
     #expect(lines.line(for: "compiling") == "\ncompiling\n")
+    #expect(lines.line(for: "compiling") == nil)
 }
 
 @Test func progressIsShortElsewhere() {

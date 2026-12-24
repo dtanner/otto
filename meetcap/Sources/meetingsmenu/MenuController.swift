@@ -207,7 +207,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func downloadModels() { models.start() }
+    @objc private func downloadModels() { models.start(again: true) }
 
     @objc private func toggleCalls() { calls.toggle() }
 

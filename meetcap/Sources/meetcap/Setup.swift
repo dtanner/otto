@@ -15,7 +15,6 @@ final class SetupProgress: Sendable {
         var downloading = false
         /// A download that goes on after this, for a later meeting, is not reported.
         var finished = false
-        var saidWaiting = false
         /// The folder size when the current model's download began, or nil once its compile was reported.
         var modelStart: Int64?
         var shownMB = 0
@@ -60,12 +59,14 @@ final class SetupProgress: Sendable {
 
     /// Another Otto is downloading or loading a model that this one needs too.
     func waiting() {
-        // Once, although each model has a lock of its own.
-        let isNews = state.withLock { state in defer { state.saidWaiting = true }; return !state.finished && !state.saidWaiting }
-        guard isNews else { return }
+        guard !state.withLock({ $0.finished }) else { return }
+        // For each model, which also tells `meetcap-app.sh start` that the start goes on.
         show("waiting for another Otto that is getting the speech models ready")
         startCounting()
     }
+
+    func notWaiting() { show("the other Otto makes no progress; going on without it") }
+    func checking() { show("checking the speech models, which can take a minute") }
 
     private func startCounting() {
         let ticker = Task.detached { [self] in

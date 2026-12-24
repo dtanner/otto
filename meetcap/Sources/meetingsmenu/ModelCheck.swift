@@ -19,13 +19,14 @@ final class ModelCheck {
     private static let meetcap = StartMeeting.meet.deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("MacOS/meetcap")
 
-    func start() {
+    /// `again`: the user asked for it, so also if a model did not load before.
+    func start(again: Bool = false) {
         guard !isRunning else { return }
         isRunning = true
         state = .ready
         let process = Process()
         process.executableURL = Self.meetcap
-        process.arguments = ["download-models", "--quick"]
+        process.arguments = ["download-models", "--log"] + (again ? [] : ["--quick"])
         let output = Pipe()
         process.standardError = output
         do {

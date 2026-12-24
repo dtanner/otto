@@ -8,7 +8,7 @@ let usage = """
       meetcap transcribe <audio-file> [--model v2|v3|ultra]
       meetcap processes
       meetcap config [--config <path>]
-      meetcap download-models [--quick]
+      meetcap download-models [--quick] [--log]
       meetcap huddle [--watch <seconds>]
       meetcap calls [--watch <seconds>]
       meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
@@ -42,7 +42,7 @@ let usage = """
     calls prints the call that automatic call recording would record now and, with --watch, each change. It needs the
     Accessibility permission to read the titles of the call apps' windows.
     download-models downloads the speech models that are missing and loads each once. With --quick it does so only if the
-    files or the version of Otto changed since the last time.
+    files or the version of Otto changed since the last time. --log writes the progress as listen does.
     ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
     every change to <out-dir>/changes.txt. The files can contain message text.
     """
@@ -119,7 +119,7 @@ func listen(
     }
     mute?.start()
     defer { mute?.stop() }
-    let models = SpeechModels(setup: setup)
+    let models = SpeechModels(setup: setup, patience: 45)
     let vad = try await models.voiceActivity()
     let asr = options.finalText == .tdt ? try await models.transcriber(options.model) : nil
     let reminders = endWithCall ? nil : triggers.flatMap { ReminderRun(config: $0, callApps: callApps) }
@@ -314,7 +314,7 @@ func run(_ command: String, _ args: [String]) async throws {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         print(String(decoding: try encoder.encode(loadConfig(args)), as: UTF8.self))
     case "download-models":
-        try await downloadModels(quick: args.contains("--quick"))
+        try await downloadModels(quick: args.contains("--quick"), asLog: args.contains("--log"))
     case "listen":
         let config = try loadConfig(args)
         var options = ListenOptions()
