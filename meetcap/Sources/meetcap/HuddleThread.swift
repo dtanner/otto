@@ -42,24 +42,28 @@ struct HuddleThread {
     }
 
     private func fill(with text: String) -> Result {
-        guard let box, let typed = value(box) else { return .notTaken }
-        guard Self.words(typed).isEmpty, staysInThread else { return .inUse }
+        guard let box else { return .notTaken }
+        guard staysInThread else { return .inUse }
+        // Read last, right before it is set: the user may be starting to type.
+        guard let typed = value(box) else { return .notTaken }
+        guard Self.words(typed).isEmpty else { return .inUse }
         AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, text as CFString)
         // Slack may draw the box again, so it is looked up each time.
         let isTaken = { Self.isSame(self.box.flatMap(value) ?? "", as: text) }
         guard wait(3, until: { isTaken() && send != nil }), !isCancelled(), staysInThread, isTaken(), let send else {
             report("  (notice: text in the box: \(isTaken()), Send is on: \(send != nil), only to the thread: \(staysInThread))")
-            remove(text)
+            remove(text, from: box)
             return .notTaken
         }
         AXUIElementPerformAction(send, kAXPressAction as CFString)
         // Also when cancelled, to know whether it was sent.
         let end = min(deadline, Date().addingTimeInterval(3))
         while Date() < end {
-            if let now = self.box.flatMap(value), Self.words(now).isEmpty { return .sent }
+            // The text is gone, and the user may be typing already.
+            if let now = self.box.flatMap(value), Self.remainder(of: now, without: text) == nil { return .sent }
             Thread.sleep(forTimeInterval: 0.2)
         }
-        remove(text)
+        remove(text, from: box)
         return .unclear
     }
 
@@ -84,9 +88,10 @@ struct HuddleThread {
         if let own = typed.range(of: text) {
             return typed.replacingCharacters(in: own, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        // Slack changed a part of it, such as an emoji's name. With more words than `text`, some are the user's.
-        let found = words(typed), given = Set(words(text))
-        return found.count <= words(text).count && !found.isEmpty && 2 * found.filter(given.contains).count >= found.count ? "" : nil
+        // Slack changed a part of it, such as an emoji's name. With more words than `text`, some are the user's, and with far
+        // fewer, all may be.
+        let found = words(typed), given = words(text)
+        return found.count <= given.count && 5 * found.filter(given.contains).count >= 4 * given.count ? "" : nil
     }
 
     private var isOpen: Bool { find(kAXGroupRole, "Huddle thread", in: window) != nil }
@@ -125,9 +130,12 @@ struct HuddleThread {
         if let hide = find(kAXButtonRole, "Hide thread", in: window) { AXUIElementPerformAction(hide, kAXPressAction as CFString) }
     }
 
-    private func remove(_ text: String) {
-        guard let box, let rest = Self.remainder(of: value(box) ?? "", without: text) else { return }
-        AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, rest as CFString)
+    /// Also from the box as it was, because a search may find nothing once the deadline has passed.
+    private func remove(_ text: String, from box: AXUIElement) {
+        for box in [box, self.box].compactMap({ $0 }) {
+            guard let rest = Self.remainder(of: value(box) ?? "", without: text) else { continue }
+            AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, rest as CFString)
+        }
     }
 
     /// Goes on a little after the deadline, to clean up. A window with many messages takes time to read.

@@ -86,6 +86,7 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(remainder("I'm using Otto to transcribe and my own words", text) == nil)
     #expect(remainder("\n", text) == nil)
     #expect(remainder("lunch at noon", text) == nil)
+    #expect(remainder("Let me know", standardNotice) == nil)
 }
 
 @Test func noticesAnotherCall() {
