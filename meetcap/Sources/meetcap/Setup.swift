@@ -13,6 +13,9 @@ final class SetupProgress: Sendable {
 
     private struct State {
         var downloading = false
+        /// A download that goes on after this, for a later meeting, is not reported.
+        var finished = false
+        var saidWaiting = false
         /// The folder size when the current model's download began, or nil once its compile was reported.
         var modelStart: Int64?
         var shownMB = 0
@@ -31,6 +34,7 @@ final class SetupProgress: Sendable {
     }
 
     private func update(_ phase: DownloadPhase) {
+        guard !state.withLock({ $0.finished }) else { return }
         switch phase {
         case .downloading(_, let totalFiles) where totalFiles > 0:
             let (first, newModel) = state.withLock { state in
@@ -56,6 +60,9 @@ final class SetupProgress: Sendable {
 
     /// Another Otto is downloading or loading a model that this one needs too.
     func waiting() {
+        // Once, although each model has a lock of its own.
+        let isNews = state.withLock { state in defer { state.saidWaiting = true }; return !state.finished && !state.saidWaiting }
+        guard isNews else { return }
         show("waiting for another Otto that is getting the speech models ready")
         startCounting()
     }
@@ -70,6 +77,7 @@ final class SetupProgress: Sendable {
         state.withLock { state in
             state.ticker?.cancel()
             state.ticker = ticker
+            if state.finished { ticker.cancel() }
         }
     }
 
@@ -82,12 +90,15 @@ final class SetupProgress: Sendable {
         if changed { show("downloaded \(mb) MB") }
     }
 
-    /// Call once every model is loaded.
+    /// Call once every model is loaded, or is no longer waited for.
     func finish() {
-        state.withLock { $0.ticker }?.cancel()
+        state.withLock { state in
+            state.finished = true
+            state.ticker?.cancel()
+        }
     }
 
-    private static func folderSize() -> Int64 {
+    static func folderSize() -> Int64 {
         guard let files = FileManager.default.enumerator(at: modelsFolder, includingPropertiesForKeys: [.fileSizeKey])
         else { return 0 }
         var total: Int64 = 0

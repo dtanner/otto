@@ -39,7 +39,7 @@ private func temporaryFolder() throws -> URL {
     try await withThrowingTaskGroup(of: Void.self) { group in
         for _ in 0..<2 {
             group.addTask {
-                try await withFileLock(file, onWait: { waits.withLock { $0 += 1 } }, {
+                try await withFileLock(file, patience: 60, progress: { 0 }, onWait: { waits.withLock { $0 += 1 } }, {
                     #expect(inside.withLock { $0 += 1; return $0 } == 1)
                     try await Task.sleep(for: .milliseconds(1500))
                     inside.withLock { $0 -= 1 }
@@ -49,6 +49,30 @@ private func temporaryFolder() throws -> URL {
         try await group.waitForAll()
     }
     #expect(waits.withLock { $0 } == 1)
+}
+
+@Test func aStuckHolderOfTheLockIsNotWaitedFor() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("a.lock"), holder = open(file.path, O_CREAT | O_RDWR, 0o644)
+    defer { close(holder) }
+    #expect(flock(holder, LOCK_EX) == 0)
+    let start = Date()
+    #expect(try await withFileLock(file, patience: 1, progress: { 0 }, onWait: {}, { 7 }) == 7)
+    #expect(Date().timeIntervalSince(start) >= 1)
+    // The holder makes progress for a while.
+    let size = OSAllocatedUnfairLock(initialState: Int64(0)), again = Date()
+    let growing: @Sendable () -> Int64 = { size.withLock { $0 = min($0 + 1, 3); return $0 } }
+    #expect(try await withFileLock(file, patience: 1, progress: growing, onWait: {}, { 7 }) == 7)
+    #expect(Date().timeIntervalSince(again) >= 2.5)
+}
+
+@Test func nothingIsReportedAfterTheSetup() {
+    let shown = OSAllocatedUnfairLock(initialState: 0)
+    let setup = SetupProgress { _ in shown.withLock { $0 += 1 } }
+    setup.finish()
+    setup.waiting()
+    #expect(shown.withLock { $0 } == 0)
 }
 
 @Test func onlyABadModelIsDownloadedAgain() {

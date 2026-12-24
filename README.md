@@ -20,7 +20,7 @@ Needs an Apple silicon Mac with macOS 14.4 or later, and [Claude Code](https://c
 brew install --cask dtanner/tap/otto
 ```
 
-This installs `Otto.app` and the `otto` command, and downloads the [speech models](#speech-models). If Homebrew refuses to load the cask from an untrusted tap, run `brew trust dtanner/tap` and install again. To upgrade later: `brew update && brew upgrade --cask otto`.
+This installs `Otto.app` and the `otto` command, and starts downloading the [speech models](#speech-models). If Homebrew refuses to load the cask from an untrusted tap, run `brew trust dtanner/tap` and install again. To upgrade later: `brew update && brew upgrade --cask otto`.
 
 ### First-time setup
 
@@ -36,9 +36,9 @@ Do this once, before a real meeting:
 
 Otto transcribes on your Mac with about 1 GB of speech models, in `~/Library/Application Support/FluidAudio/Models`. They are downloaded by whichever of these comes first, and only what is missing or damaged is downloaded:
 
-- `brew install` and `brew upgrade`, as their last step. If the download fails, Otto is installed all the same
+- `brew install` and `brew upgrade`, which start the download in the background as their last step
 - Opening Otto. The menu shows the progress, or **Download Speech Models** if it failed
-- `otto download-models`, which also checks the models that are there
+- `otto download-models`, which shows the progress, also of a download that is running, and checks the models that are there
 - Starting a meeting. Ctrl-C stops the download, and the next start goes on with it
 
 A new version of Otto may need other models. Models it no longer uses stay, because other apps can share the folder. Otto 0.8 and earlier used `sortformer` (235 MB), which you can delete if no other app needs it.

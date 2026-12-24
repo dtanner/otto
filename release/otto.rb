@@ -13,9 +13,13 @@ cask "otto" do
   app "Otto.app"
   binary "#{appdir}/Otto.app/Contents/Resources/otto/otto"
 
-  # A failed download must not fail the install; the app and the next meeting try again.
+  # In the background: until this block ends, an upgrade keeps the menu bar app closed, and Ctrl-C would leave it half
+  # finished.
   postflight do
-    system_command "#{appdir}/Otto.app/Contents/MacOS/meetcap", args: ["download-models"], must_succeed: false
+    system_command "/bin/sh",
+                   args:         ["-c", '"$0" download-models --quick >/dev/null 2>&1 </dev/null &',
+                                  "#{appdir}/Otto.app/Contents/MacOS/meetcap"],
+                   must_succeed: false
   end
 
   uninstall quit: "com.dantanner.meetcap.menu"
@@ -36,7 +40,9 @@ cask "otto" do
          Accept, then quit.
       3. Run: otto start "setup"
          It asks for permissions.
-    If the speech models (about 1 GB) could not be downloaded just now, opening Otto tries again.
+
+    Otto is downloading its speech models in the background, about 1 GB the first time.
+    To see how far it is, run: otto download-models
     Details: https://github.com/dtanner/otto#first-time-setup
 
     Meetings in ~/Meetings are never removed by Homebrew.
