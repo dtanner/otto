@@ -1,6 +1,7 @@
 // ABOUTME: Tests when the notice about the transcription is posted, tried again and given up.
 // ABOUTME: Posting itself needs a real huddle, so only its text comparison is tested here.
 
+import Calls
 import Foundation
 import Testing
 
@@ -63,10 +64,16 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 @Test func comparesTheTextOfAMessageBox() {
     #expect(HuddleThread.words("\n").isEmpty)
     #expect(HuddleThread.words("\u{FEFF}\n").isEmpty)
-    #expect(HuddleThread.words("I'm\u{A0}using Otto\n") == HuddleThread.words("I'm using Otto"))
+    #expect(HuddleThread.isSame("I'm\u{A0}using Otto\n", as: "I'm using Otto"))
+    #expect(HuddleThread.isSame("I\u{2019}m using Otto \u{2013} it doesn\u{2019}t\u{2026}\n", as: "I'm using Otto - it doesn't..."))
+    #expect(!HuddleThread.isSame("\n", as: "..."))
+    #expect(!HuddleThread.isSame("I'm using Otto to transcribe, and", as: "I'm using Otto to transcribe"))
 }
 
 @Test func knowsItsOwnTextInTheBox() {
+    let curly = standardNotice.replacingOccurrences(of: "'", with: "\u{2019}")
+    #expect(curly != standardNotice)
+    #expect(HuddleThread.isSame(curly, as: standardNotice) && HuddleThread.isMostly(curly, from: standardNotice))
     let text = "I'm using Otto :wave: to transcribe"
     #expect(HuddleThread.isMostly("I'm using Otto to transcribe\n", from: text))
     #expect(!HuddleThread.isMostly("\n", from: text))

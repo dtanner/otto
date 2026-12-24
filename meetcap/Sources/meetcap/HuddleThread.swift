@@ -45,8 +45,9 @@ struct HuddleThread {
         guard let box, let typed = value(box) else { return .notTaken }
         guard Self.words(typed).isEmpty, staysInThread else { return .inUse }
         AXUIElementSetAttributeValue(box, kAXValueAttribute as CFString, text as CFString)
-        let isTaken = { Self.words(value(box) ?? "") == Self.words(text) }
+        let isTaken = { Self.isSame(value(box) ?? "", as: text) }
         guard wait(3, until: { isTaken() && send != nil }), !isCancelled(), staysInThread, isTaken(), let send else {
+            report("  (notice: text in the box: \(isTaken()), Send is on: \(send != nil), only to the thread: \(staysInThread))")
             clear(box, of: text)
             return .notTaken
         }
@@ -61,7 +62,13 @@ struct HuddleThread {
         return .unclear
     }
 
-    /// An empty box holds a line break, and Slack may use other spaces than those it was given.
+    /// By letters and digits only: Slack makes quotes curly and may change other signs and spaces.
+    static func isSame(_ typed: String, as text: String) -> Bool {
+        let letters = { (text: String) in text.filter { $0.isLetter || $0.isNumber } }
+        return !letters(typed).isEmpty && letters(typed) == letters(text)
+    }
+
+    /// An empty box holds a line break.
     static func words(_ text: String) -> [Substring] {
         text.split { $0.isWhitespace || $0 == "\u{200B}" || $0 == "\u{FEFF}" }
     }

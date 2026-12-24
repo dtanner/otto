@@ -102,8 +102,8 @@ struct Config: Codable, Equatable {
         guard !config.userName.trimmingCharacters(in: .whitespaces).isEmpty,
               config.userName.rangeOfCharacter(from: CharacterSet(charactersIn: ":").union(.newlines)) == nil
         else { throw MeetcapError("\(url.path): userName is empty or has a colon or line break") }
-        guard !config.callNoticeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else { throw MeetcapError("\(url.path): callNoticeText is empty; set callNotice to false to send none") }
+        guard config.callNoticeText.contains(where: \.isLetter)
+        else { throw MeetcapError("\(url.path): callNoticeText has no words; set callNotice to false to send none") }
         guard config.notesIntervalMinutes >= 0 else { throw MeetcapError("\(url.path): notesIntervalMinutes is negative") }
         guard min(config.callEndedReminderMinutes, config.quietReminderMinutes, config.longMeetingReminderHours) >= 0
         else { throw MeetcapError("\(url.path): a reminder time is negative") }
