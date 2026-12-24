@@ -3,9 +3,10 @@
 
 import Calls
 import Foundation
+import os
 import UserNotifications
 
-/// Decides when to post the notice of a meeting, once, and when to ask the user to tell the others instead.
+/// Decides when to post the notice in a call, once, and when to ask the user to tell the others instead.
 struct NoticeRules {
     enum Seen: Equatable {
         /// No call window that can be read.
@@ -48,7 +49,7 @@ struct NoticeRules {
 
     mutating func tried(_ result: HuddleThread.Result, at now: Date) {
         switch result {
-        case .sent: isSent = true
+        case .sent, .unwanted: isSent = true  // unwanted: this huddle was told before
         case .unclear: tries = Self.pauses.count + 1  // another try could post it twice
         case .inUse, .notTaken:
             if tries < Self.pauses.count { nextTry = now.addingTimeInterval(Self.pauses[tries]) }
@@ -59,6 +60,23 @@ struct NoticeRules {
     private mutating func askUser() -> Step {
         defer { hasAsked = true }
         return hasAsked ? .none : .askUser
+    }
+}
+
+/// Notices when the user went from one call to another while the meeting goes on.
+struct CallChange {
+    private var hold = MicHold()
+    private var wasInCall = false
+    private var title: String?
+
+    /// `title` is nil when no window tells it, which is no change.
+    mutating func update(inCall: Bool, title: String?, at now: Date) -> Bool {
+        let isInCall = hold.update(isHeld: inCall, at: now) != nil
+        let hasMoved = title != nil && self.title != nil && title != self.title
+        let isOther = wasInCall && (!isInCall || hasMoved)
+        wasInCall = isInCall
+        self.title = isInCall ? title ?? self.title : nil
+        return isOther
     }
 }
 
@@ -74,13 +92,17 @@ final class CallNotice: @unchecked Sendable {
     private let evenAlone: Bool
     private let file: URL
     private let queue = DispatchQueue(label: "meetcap.notice")
+    private let isStopped = OSAllocatedUnfairLock(initialState: false)
 
     // Accessed only on `queue`.
     private var timer: DispatchSourceTimer?
     private let huddle = HuddleWindow()
     private var rules = NoticeRules()
+    private var change = CallChange()
     private var config: Config
     private var told: Bool?
+    /// The threads the notice was posted in. Coming back to a huddle doesn't post it again.
+    private var threads: Set<String> = []
 
     /// `settings` reads the config file again, since the user may answer whether to send the notice during the meeting.
     /// `evenAlone` posts with nobody else in the call, to test it.
@@ -99,13 +121,17 @@ final class CallNotice: @unchecked Sendable {
         }
     }
 
-    /// Says in the call that transcription is off, if the call goes on and was told that it was on.
+    /// Says in the call that transcription is off, if the call goes on and was told that it was on. `otto stop` waits 10 s
+    /// for the recording to end, so a post in progress is broken off, and all of this takes less.
     func stop() {
+        isStopped.withLock { $0 = true }
+        let deadline = Date().addingTimeInterval(5)
         queue.async { [self] in
             guard timer != nil else { return }
             timer?.cancel()
             timer = nil
-            if rules.isSent, !appsHoldingMic(callApps).isEmpty { sayItIsOff() }
+            config = settings() ?? config
+            if rules.isSent, config.callNotice == true { sayItIsOff(by: deadline) }
             huddle.close()
         }
     }
@@ -116,56 +142,80 @@ final class CallNotice: @unchecked Sendable {
     }
 
     private func poll() {
-        guard !rules.isSent else { return }
+        guard !isStopped.withLock({ $0 }) else { return }
+        let holding = appsHoldingMic(callApps)
+        var title: String?
+        if isInSlack(holding), case .call(let name) = SlackCalls().state(windowTitles: titlesOfWindows(of: slackBundleID)) { title = name }
+        if change.update(inCall: !holding.isEmpty, title: title, at: Date()) {
+            rules = NoticeRules()
+            record(told: nil)
+        }
         config = settings() ?? config
-        guard config.callNotice != false, let seen = look() else { return }
+        guard !rules.isSent, config.callNotice != false, let seen = look(holding) else { return }
         if case .others = seen { record(told: false) }
         // Nil while the menu bar app is asking the user whether to send it.
         guard config.callNotice == true else { return }
         // `HuddleWindow` reads only Slack and Teams; a call in another app has no window to find, so the user is asked.
-        switch rules.next(seen, inCall: !appsHoldingMic(callApps).isEmpty, at: Date()) {
+        switch rules.next(seen, inCall: !holding.isEmpty, at: Date()) {
         case .none: break
         case .askUser:
             record(told: false)
             askUser()
         case .post:
-            let result = post(config.callNoticeText, within: 15)
+            let result = post(config.callNoticeText, by: Date().addingTimeInterval(15), isCancelled: { [isStopped] in isStopped.withLock { $0 } },
+                              isWanted: { !threads.contains($0) })
             rules.tried(result, at: Date())
             report("[notice: \(result == .sent ? "posted in the huddle's thread" : "not posted (\(result))")]")
             if rules.isSent { record(told: true) }
         }
     }
 
-    /// Nil while the window redraws.
-    private func look() -> NoticeRules.Seen? {
-        guard let tiles = huddle.tiles() else { return .nothing }
+    private func isInSlack(_ holding: Set<String>) -> Bool {
+        holding.contains { $0 == slackBundleID || $0.hasPrefix(slackBundleID + ".") }
+    }
+
+    /// Nil while the window redraws. A window of an app that doesn't use the mic, or isn't transcribed, doesn't count.
+    private func look(_ holding: Set<String>) -> NoticeRules.Seen? {
+        guard let tiles = huddle.tiles(), let app = huddle.bundleID,
+              holding.contains(where: { $0 == app || $0.hasPrefix(app + ".") })
+        else { return .nothing }
         if tiles.isEmpty { return nil }
-        return evenAlone || tiles.contains { !$0.isSelf } ? .others(canPost: huddle.bundleID == slackBundleID) : .alone
+        return evenAlone || tiles.contains { !$0.isSelf } ? .others(canPost: app == slackBundleID) : .alone
     }
 
-    private func post(_ text: String, within seconds: TimeInterval) -> HuddleThread.Result {
+    private func post(
+        _ text: String, by deadline: Date, isCancelled: @escaping () -> Bool = { false }, isWanted: (String) -> Bool
+    ) -> HuddleThread.Result {
         guard let (window, reader) = huddle.open else { return .notTaken }
-        return HuddleThread(window: window, reader: reader, deadline: Date().addingTimeInterval(seconds)).post(text)
+        let thread = HuddleThread(window: window, reader: reader, deadline: deadline, isCancelled: isCancelled)
+        let (result, id) = thread.post(text, isWanted: isWanted)
+        if result == .sent, let id { threads.insert(id) }
+        return result
     }
 
-    /// `otto stop` waits 10 s for the recording to end, so this takes less.
-    private func sayItIsOff() {
+    private func sayItIsOff(by deadline: Date) {
+        let holding = appsHoldingMic(callApps)
+        guard isInSlack(holding) else { return }
         huddle.wake()  // the reader of the speaker names may have turned Slack's tree off
-        let end = Date().addingTimeInterval(3)
-        while Date() < end {
-            if look() == .others(canPost: true) {
-                report("[notice: end \(post(noticeOfEnd, within: 4) == .sent ? "posted" : "not posted")]")
+        while Date() < deadline.addingTimeInterval(-2) {
+            if look(holding) == .others(canPost: true) {
+                let result = post(noticeOfEnd, by: deadline, isWanted: { threads.contains($0) })
+                report("[notice: end \(result == .sent ? "posted" : "not posted (\(result))")]")
                 return
             }
             Thread.sleep(forTimeInterval: 0.3)
         }
     }
 
-    private func record(told: Bool) {
+    private func record(told: Bool?) {
         guard told != self.told else { return }
         self.told = told
         do {
-            try JSONEncoder().encode(Record(told: told)).write(to: file, options: .atomic)
+            if let told {
+                try JSONEncoder().encode(Record(told: told)).write(to: file, options: .atomic)
+            } else {
+                try FileManager.default.removeItem(at: file)
+            }
         } catch {
             report("[notice: notice.json not written: \(error.localizedDescription)]")
         }

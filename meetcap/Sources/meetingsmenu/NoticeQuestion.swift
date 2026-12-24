@@ -9,8 +9,10 @@ enum NoticeQuestion {
     /// Asks once. Not with a config file that can't be read, which `otto` would not write to either.
     static func askIfNeeded() {
         guard let settings = StartMeeting.notice(), settings.isOn == nil else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        set(alert(text: settings.text).runModal() == .alertFirstButtonReturn)
+        let alert = alert(text: settings.text)
+        // In front, but without the keyboard: a Return meant for the app in use must not answer.
+        alert.window.level = .floating
+        set(alert.runModal() == .alertFirstButtonReturn)
     }
 
     static func alert(text: String) -> NSAlert {
@@ -27,7 +29,7 @@ enum NoticeQuestion {
             In Teams, and when it can't post, Otto asks you to say it out loud. You can turn this off in the menu, and \
             change the text in the config file.
             """
-        alert.addButton(withTitle: "Tell the Others")
+        alert.addButton(withTitle: "Tell the Others").keyEquivalent = ""
         alert.addButton(withTitle: "Don't Tell")
         return alert
     }

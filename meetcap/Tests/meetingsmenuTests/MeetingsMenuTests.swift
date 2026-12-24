@@ -172,4 +172,5 @@ private func add(_ name: String, to root: URL, info: String? = #"{"purpose": "A 
     let alert = NoticeQuestion.alert(text: "My own text")
     #expect(alert.informativeText.contains("\"My own text\""))
     #expect(alert.buttons.map(\.title) == ["Tell the Others", "Don't Tell"])
+    #expect(alert.buttons.allSatisfy { $0.keyEquivalent != "\r" })
 }

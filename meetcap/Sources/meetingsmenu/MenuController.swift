@@ -44,8 +44,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
-        // After this call returns: the question blocks until it is answered.
-        DispatchQueue.main.async { NoticeQuestion.askIfNeeded() }
+        // From a timer, not the main queue: that would stand still, and with it automatic recording, until the answer.
+        Timer.scheduledTimer(withTimeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { NoticeQuestion.askIfNeeded() } }
     }
 
     private func updateIcon() {

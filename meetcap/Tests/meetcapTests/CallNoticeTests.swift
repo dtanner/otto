@@ -66,6 +66,32 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(HuddleThread.words("I'm\u{A0}using Otto\n") == HuddleThread.words("I'm using Otto"))
 }
 
+@Test func knowsItsOwnTextInTheBox() {
+    let text = "I'm using Otto :wave: to transcribe"
+    #expect(HuddleThread.isMostly("I'm using Otto to transcribe\n", from: text))
+    #expect(!HuddleThread.isMostly("\n", from: text))
+    #expect(!HuddleThread.isMostly("lunch at noon using the side door", from: text))
+}
+
+@Test func noticesAnotherCall() {
+    var change = CallChange()
+    var now = start
+    func update(_ inCall: Bool, _ title: String?) -> Bool {
+        now += 2
+        return change.update(inCall: inCall, title: title, at: now)
+    }
+    #expect(!update(false, nil))
+    #expect(!update(true, nil))
+    #expect(!update(true, "billing"))
+    #expect(!update(true, nil))  // its window is closed
+    #expect(!update(false, nil))  // Slack lets go of the mic for a moment
+    #expect(!update(true, "billing"))
+    #expect(update(true, "ops"))
+    #expect(!update(true, "ops"))
+    #expect([update(false, nil), update(false, nil), update(false, nil)].filter(\.self).count == 1)
+    #expect(!update(true, "billing"))
+}
+
 @Test func readsTheNoticeSettings() throws {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
     defer { try? FileManager.default.removeItem(at: file) }
