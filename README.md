@@ -10,7 +10,7 @@ Bring Claude Code into your Teams meetings and Slack huddles. Ask a question out
 - **A window with the live transcript**, where you can name speakers and end the meeting
 - **Records calls by itself**, if you turn that on: a meeting starts and ends with the Slack huddle or Teams meeting
 - **Past meetings at hand**: summaries in the menu bar, search across meetings, and a recap of what is still open
-- **Private by design**: no bot joins the call, and recording and transcription happen on your Mac. Claude gets transcript text, never audio, and only when you ask, when notes are due, or when the meeting ends
+- **Private by design**: no bot joins the call, and recording and transcription happen on your Mac. Claude gets transcript text, never audio, and only when you ask, when notes are due, or when the meeting ends. See how that [compares with Granola and Jamie](docs/comparison.md)
 
 ## Install
 
@@ -169,6 +169,8 @@ The terminal button starts a Claude session about the meeting, in your [terminal
 - **While recording,** the session joins the meeting as [`/otto`](#from-a-claude-session-you-already-have) does: it answers "Hey Otto", takes notes and writes the summary. If the meeting already has a session, the new one takes over
 - **Afterward,** it is an ordinary session for follow-up work, with your usual model and permissions. It can read the meeting's files, and doesn't change them unless you ask
 
+The trash button moves the meeting to the Trash, after asking. It is off while the meeting is recorded or its summary is being written. Recaps that quote the meeting, the status of its items in `.otto/items.json`, and Claude Code's [own record](#what-is-kept) of what Claude read are not deleted.
+
 The menu bar lists the 10 most recent meetings. Pick one to open its window, which can copy the page or show its file in Finder. **Open Meetings Folder** has the older ones. A transcript is gone [after 7 days](#what-is-kept), and so is a meeting's place in the list if it has no summary by then.
 
 Opening Otto from Applications starts the menu. If it is already running, that opens the menu on screen, which helps when a full menu bar hides the icon; while a meeting window is open, it brings that window to the front instead. Turn on **Start at Login** in it to keep it there. After an upgrade, quit it and open Otto again to get the new version. It runs separately from recording, so quitting it doesn't affect a meeting.
@@ -204,7 +206,7 @@ It works through these `otto` commands, which you can run yourself. They read th
 
 ## What is kept
 
-`otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `items.json`, `notes.md` and `speakers.json` stay. To search transcripts further back, raise `retentionDays`. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start.
+`otto start` and `otto stop` delete the raw files of meetings older than 7 days (`retentionDays`): `transcript.txt`, `asks.txt` and `meetcap.log`, which repeats the transcript. They go even if the meeting never got a summary. `summary.md`, `items.json`, `notes.md` and `speakers.json` stay. To search transcripts further back, raise `retentionDays`. Only folders made by `otto start` are touched. Nothing is deleted between meetings, so after a long break old transcripts remain until the next start. To delete a whole meeting, use the trash button in [its window](#the-meeting-window).
 
 Claude Code keeps its own record of each session under `~/.claude/projects`, including the transcript lines Claude read. With `/otto` they are part of the session you attached. The purge does not touch it; Claude Code deletes it after 30 days by default (`cleanupPeriodDays` in its settings, which applies to all your sessions).
 

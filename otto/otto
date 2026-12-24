@@ -662,21 +662,25 @@ def finish(folder, config, meeting):
     print("writing the summary...", flush=True)
     prompt = ("The meeting is over and nobody is here to answer. Don't start the monitor. Do now what the `stop` event asks "
               f"for: run `otto tail --all`, then write {folder}/items.json and {folder}/summary.md.")
-    # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
-    for resume in (True, False):
-        cwd = claude_cwd(folder, meeting, resume, once=True)
-        if not Path(cwd).is_dir():
-            continue
-        command = claude_command(folder, config, meeting, prompt, resume, once=True)
-        try:
-            subprocess.run(command, cwd=cwd, env=claude_env(folder), stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, timeout=300)
-        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
-            print(f"otto: {error}", file=sys.stderr)
-            break
-        if has_summary(folder):
-            print(f"summary: {folder / 'summary.md'}")
+    with open(folder / ".summary-lock", "w") as lock:  # the meeting window doesn't delete the meeting while this is held
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if has_summary(folder):  # another `otto finish` had the lock and wrote it
             return
+        # The meeting's own session knows the notes and answers; a fresh one is the fallback if it can't be reopened.
+        for resume in (True, False):
+            cwd = claude_cwd(folder, meeting, resume, once=True)
+            if not Path(cwd).is_dir():
+                continue
+            command = claude_command(folder, config, meeting, prompt, resume, once=True)
+            try:
+                subprocess.run(command, cwd=cwd, env=claude_env(folder), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, timeout=300)
+            except (FileNotFoundError, subprocess.TimeoutExpired) as error:
+                print(f"otto: {error}", file=sys.stderr)
+                break
+            if has_summary(folder):
+                print(f"summary: {folder / 'summary.md'}")
+                return
     die(f"no summary was written. The transcript is in {folder}")
 
 

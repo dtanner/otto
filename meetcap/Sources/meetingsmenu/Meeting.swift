@@ -43,10 +43,28 @@ struct Meeting: Equatable {
         if hasSummary { return .written }
         if isWriting { return .beingWritten }
         if !Meeting.hasText(transcript) { return .nothingSaid }
-        if hasSession, let ended, now.timeIntervalSince(ended) < 180 {
-            return .beingWritten
-        }
-        return .missing
+        return sessionIsEnding(now: now) ? .beingWritten : .missing
+    }
+
+    /// Whether the meeting's Claude session may still be handling the end of the meeting.
+    private func sessionIsEnding(now: Date) -> Bool {
+        guard hasSession, let ended else { return false }
+        return now.timeIntervalSince(ended) < 180
+    }
+
+    /// Whether a Claude session or `otto` still works in the folder of a meeting that is over: one listens or writes the
+    /// summary now, or a session has just been told that the meeting ended.
+    func isInUse(now: Date = Date()) -> Bool {
+        if [".watch-lock", ".summary-lock"].contains(where: { Meeting.isLocked(folder.appendingPathComponent($0)) }) { return true }
+        return !hasSummary && sessionIsEnding(now: now)
+    }
+
+    /// Whether another process holds the lock that `otto` takes on this file.
+    private static func isLocked(_ file: URL) -> Bool {
+        let descriptor = open(file.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }  // which also lets go of the lock
+        return flock(descriptor, LOCK_SH | LOCK_NB) != 0
     }
 
     /// Same folder as `otto`: `MEET_ROOT`, else `meetingsDir` in the config file, else `~/Meetings`.
@@ -102,6 +120,15 @@ struct Meeting: Equatable {
 
     private static func modified(_ file: URL) -> Date? {
         (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+    }
+
+    /// Moves the meeting to the Trash with everything in it, so that it can be put back.
+    func delete(trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
+        try trash(folder)
+        // `otto` takes the meeting named here for the last one, and would look for its files.
+        let current = folder.deletingLastPathComponent().appendingPathComponent(".current")
+        let last = (try? String(contentsOf: current, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last, URL(fileURLWithPath: last).lastPathComponent == id { try? FileManager.default.removeItem(at: current) }
     }
 
     static func hasText(_ file: URL) -> Bool {

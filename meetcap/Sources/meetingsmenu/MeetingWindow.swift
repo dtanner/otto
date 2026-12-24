@@ -1,5 +1,5 @@
 // ABOUTME: The window of one meeting: its live transcript while it is recorded, and afterward its summary, transcript
-// ABOUTME: and notes. It ends the meeting, names speakers, has a missing summary written, and starts Claude sessions.
+// ABOUTME: and notes. It ends or deletes the meeting, names speakers, has a summary written, and starts Claude sessions.
 
 import AppKit
 import WebKit
@@ -10,6 +10,7 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
     private static let session = NSToolbarItem.Identifier("session")
     private static let copy = NSToolbarItem.Identifier("copy")
     private static let reveal = NSToolbarItem.Identifier("reveal")
+    private static let delete = NSToolbarItem.Identifier("delete")
     private static let frameName = "Meeting"
 
     private(set) var meeting: Meeting
@@ -17,6 +18,7 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
     var isWriting = false { didSet { refresh() } }
     var onEnd: (() -> Void)?
     var onSummarize: (() -> Void)?
+    var onDelete: (() -> Void)?
     /// Gets the speaker, such as "Speaker 2", and the name.
     var onRename: ((String, String) -> Void)?
     /// Gets the folder for a Claude session about the meeting: a path, the name of a saved folder, or nil for none.
@@ -29,6 +31,7 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
     /// When the recording of a meeting began, nil if it isn't being recorded.
     private let recordingStart: (Meeting) -> Date?
     private var recording = false
+    private var canDelete: Bool { !recording && !isWriting && !meeting.isInUse() }
     private(set) var pages: [Meeting.Page] = []
     private(set) var shownPage = Meeting.Page.summary
     private let tabs = NSSegmentedControl(labels: [], trackingMode: .selectOne, target: nil, action: nil)
@@ -143,6 +146,7 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
             tabs.sizeToFit()
         }
         if recording != wasRecording { updateEndButton() }
+        window?.toolbar?.items.first { $0.itemIdentifier == Self.delete }?.isEnabled = canDelete
         showPage()
     }
 
@@ -218,6 +222,22 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
 
     @objc private func writeSummary() { onSummarize?() }
 
+    @objc private func askToDelete() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete this meeting?"
+        alert.informativeText = "Its transcript, summary and notes move to the Trash. "
+            + "Recaps that quote it, the status of its items and Claude Code's own record of what Claude read are not deleted."
+        alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn, let self else { return }
+            // A summary may have been started while the question was open.
+            refresh()
+            if canDelete { onDelete?() } else { confirmation.show("Not deleted: the meeting is in use") }
+        }
+    }
+
     private func askName(of speaker: String) {
         guard let window else { return }
         let field = NSComboBox(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
@@ -280,7 +300,7 @@ final class MeetingWindow: NSWindowController, NSWindowDelegate {
 
 extension MeetingWindow: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.page, .flexibleSpace, Self.session, Self.copy, Self.reveal]
+        [Self.page, .flexibleSpace, Self.session, Self.copy, Self.reveal, Self.delete]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -312,6 +332,10 @@ extension MeetingWindow: NSToolbarDelegate {
             return item
         case Self.copy: button(item, "Copy This Page", symbol: "doc.on.doc", #selector(copyPage))
         case Self.reveal: button(item, "Show in Finder", symbol: "folder", #selector(showInFinder))
+        case Self.delete:
+            button(item, "Delete Meeting", symbol: "trash", #selector(askToDelete))
+            item.autovalidates = false  // `refresh` turns it on and off
+            item.isEnabled = canDelete
         default: return nil
         }
         return item

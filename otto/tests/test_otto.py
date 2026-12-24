@@ -1,5 +1,6 @@
 """python3 -m unittest discover -s otto/tests"""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -526,6 +527,29 @@ exit 0
     def test_finish_falls_back_to_a_fresh_session(self):
         calls = self.finish(self.ending(writes_on_call=2))[1]
         self.assertEqual(["--continue" in c for c in calls], [True, False])
+
+    def test_finish_holds_a_lock_while_claude_writes(self):
+        module = self.ending(writes_on_call=1)
+        env, held = module.claude_env, []
+
+        def is_held():
+            with open(self.dir / ".summary-lock") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+
+        module.claude_env = lambda folder: held.append(is_held()) or env(folder)
+        self.finish(module)
+        self.assertEqual(held, [True])
+        self.assertFalse(is_held())
+
+    def test_finish_leaves_a_summary_written_while_it_waited(self):
+        module = self.ending(writes_on_call=1)
+        summary = self.dir / "summary.md"
+        module.fcntl = types.SimpleNamespace(LOCK_EX=fcntl.LOCK_EX, flock=lambda lock, how: summary.write_text("done"))
+        self.assertEqual(self.finish(module)[1], [])
 
     def test_finish_without_speech_asks_claude_nothing(self):
         module = self.ending(writes_on_call=1)

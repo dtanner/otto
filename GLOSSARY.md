@@ -32,3 +32,7 @@ _Avoid_: summary window, transcript popup
 
 **Follow-up session**:
 A Claude session about a meeting that is over, started from its meeting window. It works with the meeting's files, and doesn't take part in the meeting or write its summary.
+
+**Notice**:
+A message that tells the others in a call that Otto is transcribing it, so that they can object. It informs them, and doesn't ask for or record their consent.
+_Avoid_: consent, disclaimer
