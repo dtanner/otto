@@ -917,6 +917,15 @@ exit 0
         with self.assertRaisesRegex(SystemExit, "no Otto.app"):
             module.load_config()
 
+    def test_download_models_passes_the_result_on(self):
+        module = self.load()
+        module.MEETCAP = self.dir / "meetcap"
+        module.MEETCAP.write_text('#!/bin/sh\n[ "$*" = download-models ] && exit 3\n')
+        module.MEETCAP.chmod(0o755)
+        with unittest.mock.patch.object(module.sys, "argv", ["otto", "download-models"]), self.assertRaises(SystemExit) as ended:
+            module.main()
+        self.assertEqual(ended.exception.code, 3)
+
     def test_a_second_stop_only_waits(self):
         module = self.ending(writes_on_call=1)
         module.UNREAD = 0.2

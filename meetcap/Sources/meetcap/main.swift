@@ -8,6 +8,7 @@ let usage = """
       meetcap transcribe <audio-file> [--model v2|v3|ultra]
       meetcap processes
       meetcap config [--config <path>]
+      meetcap download-models [--quick] [--log]
       meetcap huddle [--watch <seconds>]
       meetcap calls [--watch <seconds>]
       meetcap ax-dump <out-dir> [--app <bundle-id>] [--window <title-text>] [--watch <seconds>]
@@ -40,6 +41,8 @@ let usage = """
     huddle prints the participants of the open Slack huddle or Teams meeting and, with --watch, who is highlighted as speaking.
     calls prints the call that automatic call recording would record now and, with --watch, each change. It needs the
     Accessibility permission to read the titles of the call apps' windows.
+    download-models downloads the speech models that are missing and loads each once. With --quick it does so only if the
+    files or the version of Otto changed since the last time. --log writes the progress as listen does.
     ax-dump writes the Accessibility tree of an app's windows (default Slack) to <out-dir>/tree.txt and, with --watch,
     every change to <out-dir>/changes.txt. The files can contain message text.
     """
@@ -116,14 +119,9 @@ func listen(
     }
     mute?.start()
     defer { mute?.stop() }
-    let vad = try await VadManager(progressHandler: setup.handler)
-    var asr: AsrManager?
-    if options.finalText == .tdt {
-        let manager = AsrManager(config: .default)
-        try await manager.loadModels(
-            try await AsrModels.downloadAndLoad(version: options.model, progressHandler: setup.handler))
-        asr = manager
-    }
+    let models = SpeechModels(setup: setup, patience: 45)
+    let vad = try await models.voiceActivity()
+    let asr = options.finalText == .tdt ? try await models.transcriber(options.model) : nil
     let reminders = endWithCall ? nil : triggers.flatMap { ReminderRun(config: $0, callApps: callApps) }
     let (lines, lineFeed) = AsyncStream.makeStream(of: WrittenLine.self, bufferingPolicy: .unbounded)
     let sink = TranscriptSink(writer: try TranscriptWriter(url: options.output), dropBleed: dropBleed) {
@@ -132,8 +130,7 @@ func listen(
     }
     // VAD and TDT keep no per-stream state between calls, so the pipelines share them; the EOU model is stateful.
     func makeListener(speaker: String, source: LineSource, diarizer: CallDiarizer? = nil, namer: SpeakerNamer? = nil) async throws -> Listener {
-        let eou = StreamingEouAsrManager(chunkSize: .ms160, eouDebounceMs: options.eouDebounceMs)
-        try await eou.loadModels(progressHandler: setup.handler)
+        let eou = try await models.utterances(debounceMs: options.eouDebounceMs)
         var pipelineOptions = options
         pipelineOptions.speaker = speaker
         return try await Listener(
@@ -149,7 +146,7 @@ func listen(
     let callCapture = CallCapture(apps: callApps, meter: options.meter)
     var callFrames: AsyncStream<AudioFrame>?
     if let input {
-        let diarizer = diarize == true ? try await CallDiarizer(progressHandler: setup.handler) : nil
+        let diarizer = diarize == true ? try await models.diarizer() : nil
         var frames = try fileFrames(input)
         if let diarizer { frames = diarizer.feeding(frames) }
         let listener = try await makeListener(speaker: options.speaker, source: .file, diarizer: diarizer)
@@ -185,7 +182,7 @@ func listen(
                 do {
                     // A transcript without speakers is better than none, for example on a slow network after an update.
                     // `meetcap-app.sh start` stops a capture that shows no progress for 2 minutes.
-                    diarizer = try await waiting(atMost: .seconds(90)) { try await CallDiarizer(progressHandler: setup.handler) }
+                    diarizer = try await waiting(atMost: .seconds(90)) { try await models.diarizer() }
                     if diarizer == nil {
                         report("[speakers: not told apart in this meeting; the model is still being downloaded]")
                     }
@@ -318,6 +315,8 @@ func run(_ command: String, _ args: [String]) async throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         print(String(decoding: try encoder.encode(loadConfig(args)), as: UTF8.self))
+    case "download-models":
+        try await downloadModels(quick: args.contains("--quick"), asLog: args.contains("--log"))
     case "listen":
         let config = try loadConfig(args)
         var options = ListenOptions()

@@ -19,6 +19,7 @@
   otto stop --no-wait                stop capture; the Claude session writes the summary
   otto status
   otto version                       also: otto --version
+  otto download-models               gets the speech models ready; starting a meeting does it too
 
 Past meetings, with no Claude call (all take --since/--until TIME, --with NAME, --folder NAME_OR_PATH, --json;
 TIME is today, yesterday, monday, 3d, 12h, 2w, 2026-12-15 or 2026-12-15T09:30):
@@ -1874,6 +1875,11 @@ def cmd_status(args):
     print(f"{'recording' if capture_running(folder) else 'not recording'}: {folder}")
 
 
+def cmd_download_models(args):
+    check_app()
+    sys.exit(subprocess.run([str(MEETCAP), "download-models"]).returncode)
+
+
 def cmd_version(args):
     if HERE.parent.name == "Resources":
         plist, note = APP / "Contents/Info.plist", ""
@@ -1920,6 +1926,7 @@ def main():
     p.add_argument("--no-wait", action="store_true")
     sub.add_parser("status")
     sub.add_parser("version")
+    sub.add_parser("download-models")
     sub.add_parser("finish", help=argparse.SUPPRESS)
     sub.add_parser("left", help=argparse.SUPPRESS)
     sub.add_parser("watch")
@@ -1967,7 +1974,7 @@ def main():
     sub.add_parser("reindex")
     args = parser.parse_args(argv)
     args.meetcap_args = extra
-    globals()[f"cmd_{args.command}"](args)
+    globals()[f"cmd_{args.command.replace('-', '_')}"](args)
 
 
 if __name__ == "__main__":

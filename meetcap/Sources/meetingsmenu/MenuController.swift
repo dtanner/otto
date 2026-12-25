@@ -11,6 +11,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shownTime: String?
     private let windows = MeetingWindows()
     private let calls = CallRecorder()
+    private let models = ModelCheck()
+    private weak var modelItem: NSMenuItem?
     private let start = FolderMenu(question: "Which folder is the meeting about?", verb: "Start Meeting") { folder in
         StartMeeting.run(["open"] + (folder.map { ["--folder=\($0)"] } ?? [])) { problem in
             if let problem { NSAlert.show("Could not start the meeting", problem) }
@@ -33,6 +35,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
         windows.onEnd = { [weak self] in self?.endMeeting() }
         calls.start()
+        models.onChange = { [weak self] in self?.updateModelItem() }
+        models.start()
         updateIcon()
         // Looking at the process also notices a recording that crashed. `.common` keeps the time right while the menu is open.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -93,6 +97,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         automatic.subtitle = calls.note.map(Self.shortened)
         automatic.toolTip = calls.note
         add(menu, "Tell Others in Calls", #selector(toggleNotice)).state = StartMeeting.notice()?.isOn == true ? .on : .off
+        if models.state != .ready {
+            modelItem = add(menu, "", #selector(downloadModels))
+            updateModelItem()
+        }
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: meetings.isEmpty ? "No meetings yet" : "Recent meetings"))
         for meeting in meetings {
@@ -107,6 +115,19 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         add(menu, "Start at Login", #selector(toggleLogin)).state = SMAppService.mainApp.status == .enabled ? .on : .off
         add(menu, "Quit", #selector(quit))
+    }
+
+    /// Also while the menu is open.
+    private func updateModelItem() {
+        guard let item = modelItem else { return }
+        switch models.state {
+        case .ready: (item.title, item.subtitle, item.action) = ("Speech Models Are Ready", nil, nil)
+        case .working(let progress):
+            (item.title, item.subtitle, item.action) = ("Getting the Speech Models Ready", Self.shortened(progress), nil)
+        case .failed(let problem):
+            (item.title, item.subtitle, item.action) = ("Download Speech Models", Self.shortened(problem), #selector(downloadModels))
+            item.toolTip = problem
+        }
     }
 
     @discardableResult
@@ -188,6 +209,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSAlert.show("There is no meetings folder yet", "\(Meeting.root.path) is created by the first meeting.")
         }
     }
+
+    @objc private func downloadModels() { models.start(again: true) }
 
     @objc private func toggleCalls() { calls.toggle() }
 

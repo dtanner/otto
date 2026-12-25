@@ -13,14 +13,19 @@ final class SetupProgress: Sendable {
 
     private struct State {
         var downloading = false
+        /// A download that goes on after this, for a later meeting, is not reported.
+        var finished = false
         /// The folder size when the current model's download began, or nil once its compile was reported.
         var modelStart: Int64?
         var shownMB = 0
         var ticker: Task<Void, Never>?
     }
 
+    private let show: @Sendable (String) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let baseline = SetupProgress.folderSize()
+
+    init(show: @escaping @Sendable (String) -> Void = { report("[setup] \($0)") }) { self.show = show }
 
     /// For every FluidAudio loader's `progressHandler`.
     var handler: ProgressHandler {
@@ -28,6 +33,7 @@ final class SetupProgress: Sendable {
     }
 
     private func update(_ phase: DownloadPhase) {
+        guard !state.withLock({ $0.finished }) else { return }
         switch phase {
         case .downloading(_, let totalFiles) where totalFiles > 0:
             let (first, newModel) = state.withLock { state in
@@ -39,21 +45,40 @@ final class SetupProgress: Sendable {
                 state.withLock { $0.modelStart = $0.modelStart ?? size }
             }
             guard first else { return }
-            report("[setup] downloading speech models, about 1 GB on a first run. This takes a few minutes")
-            let ticker = Task.detached { [self] in
-                while !Task.isCancelled {
-                    tick()
-                    try? await Task.sleep(for: .seconds(1))
-                }
-            }
-            state.withLock { $0.ticker = ticker }
+            show("downloading speech models, about 1 GB on a first run. This takes a few minutes")
+            startCounting()
         case .compiling(let name) where !name.isEmpty:
             // Loading compiles every time, in well under a second; only the first load after a large download is slow.
             guard let start = state.withLock({ state in defer { state.modelStart = nil }; return state.modelStart })
             else { return }
-            if Self.folderSize() - start > 20_000_000 { report("[setup] compiling the speech models") }
+            if Self.folderSize() - start > 20_000_000 { show("compiling the speech models") }
         default:
             break
+        }
+    }
+
+    /// Another Otto is downloading or loading a model that this one needs too.
+    func waiting() {
+        guard !state.withLock({ $0.finished }) else { return }
+        // For each model, which also tells `meetcap-app.sh start` that the start goes on.
+        show("waiting for another Otto that is getting the speech models ready")
+        startCounting()
+    }
+
+    func notWaiting() { show("the other Otto makes no progress; going on without it") }
+    func checking() { show("checking the speech models, which can take a minute") }
+
+    private func startCounting() {
+        let ticker = Task.detached { [self] in
+            while !Task.isCancelled {
+                tick()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        state.withLock { state in
+            state.ticker?.cancel()
+            state.ticker = ticker
+            if state.finished { ticker.cancel() }
         }
     }
 
@@ -63,15 +88,18 @@ final class SetupProgress: Sendable {
             defer { state.shownMB = mb }
             return mb != state.shownMB
         }
-        if changed { report("[setup] downloaded \(mb) MB") }
+        if changed { show("downloaded \(mb) MB") }
     }
 
-    /// Call once every model is loaded.
+    /// Call once every model is loaded, or is no longer waited for.
     func finish() {
-        state.withLock { $0.ticker }?.cancel()
+        state.withLock { state in
+            state.finished = true
+            state.ticker?.cancel()
+        }
     }
 
-    private static func folderSize() -> Int64 {
+    static func folderSize() -> Int64 {
         guard let files = FileManager.default.enumerator(at: modelsFolder, includingPropertiesForKeys: [.fileSizeKey])
         else { return 0 }
         var total: Int64 = 0
