@@ -24,7 +24,7 @@ let package = Package(
     platforms: [.macOS("14.4")],
     dependencies: [
         // ASR/VAD + diarization only; drops TTS and the NeMo text-normalization engine.
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.7", traits: ["Diarizer"]),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: ["Diarizer"]),
         // Renders the summaries in the menu bar app.
         .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
     ],
